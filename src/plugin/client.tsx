@@ -5,9 +5,12 @@
 
 import { StudioBrand } from '@/components/common/brand'
 import { BrandIcon } from '@/components/common/brand-icon'
-import { studioModel, studioTitle } from '../shared/studio.ts'
+import { studioModel, studioTitle, type DraftReview } from '../shared/studio.ts'
 import { App } from '../web/App.tsx'
 import { createNavigation } from '../web/navigation.ts'
+
+type Observable<T> = { getSnapshot(): T; subscribe(listener: () => void): () => void }
+type SessionEvent = { type: string; data: { meta?: { studioDraft?: DraftReview } } }
 
 type TabProps = {
   sessionId: string
@@ -17,6 +20,7 @@ type TabProps = {
   useTabInfo(): {
     tab: {
       visible: boolean
+      navigation: { params?: DraftReview }
       actions: { openTab(kind: string, options: { replaceTab: boolean }): void; close(): void }
     }
   }
@@ -24,6 +28,7 @@ type TabProps = {
 type Host = {
   sessions: {
     binding(id: string): {
+      eventSource: Observable<{ change: { kind: string; entries: { event: SessionEvent }[] } }>
       session: {
         prompt(
           content: { type: 'text'; text: string }[],
@@ -36,6 +41,10 @@ type Host = {
   }
   effect(setup: () => () => void): unknown
   uiWorkspace: { pickDirectory(): Promise<string | null> }
+  sidebarRight: {
+    mounted: Observable<string | undefined>
+    openTab(kind: string, options: { params: DraftReview }): void
+  }
   sidebarRightTabs: {
     register(definition: {
       id: string
@@ -57,6 +66,32 @@ const title = () => studioTitle
 const slot = 'sidebar.right.pane.tab'
 const guideSlot = 'sidebar.right.tab.guide.entry'
 
+// 只跟随前台会话新完成的影视创作。加载旧对话、翻历史时不再弹窗。
+function watchDrafts({ sidebarRight, sessions }: Host) {
+  let unsubscribe: (() => void) | undefined
+  function follow() {
+    unsubscribe?.()
+    const session = sidebarRight.mounted.getSnapshot()
+    const source = session && sessions.binding(session)?.eventSource
+    if (!source) return
+    unsubscribe = source.subscribe(() => {
+      const { change } = source.getSnapshot()
+      if (change.kind !== 'append') return
+      for (const { event } of change.entries) {
+        if (event.type !== 'tool/result' && event.type !== 'tool/ptc-dispatch') continue
+        const review = event.data.meta?.studioDraft
+        if (review) sidebarRight.openTab(kind, { params: review })
+      }
+    })
+  }
+  const stop = sidebarRight.mounted.subscribe(follow)
+  follow()
+  return () => {
+    unsubscribe?.()
+    stop()
+  }
+}
+
 function StudioEntry({ useTabInfo }: TabProps) {
   const { tab } = useTabInfo()
   function open() {
@@ -71,7 +106,7 @@ function StudioEntry({ useTabInfo }: TabProps) {
   )
 }
 
-export const inject = ['slots', 'uiWorkspace', 'sidebarRightTabs', 'sessions']
+export const inject = ['slots', 'uiWorkspace', 'sidebarRightTabs', 'sidebarRight', 'sessions']
 export function apply(ctx: Host) {
   const desktop = (
     globalThis as typeof globalThis & {
@@ -87,6 +122,7 @@ export function apply(ctx: Host) {
     const main = useSession((state) => state.subagent === null && !state.removed)
     const chat = {
       sessionId,
+      review: tab.navigation.params,
       model: selection ? studioModel(selection) ?? '' : undefined,
       async send(text: string, requestId: string) {
         if (!main || !canSend) throw new Error('请在可发送消息的主会话中使用 AI 创作')
@@ -110,4 +146,5 @@ export function apply(ctx: Host) {
   )
   ctx.effect(() => ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: id }, StudioTab)))
   ctx.effect(() => ctx.slots.inject(guideSlot, () => ctx.slots.register({ name: guideSlot, key: id }, StudioEntry)))
+  ctx.effect(() => watchDrafts(ctx))
 }

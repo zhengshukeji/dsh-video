@@ -45,6 +45,7 @@ export type Work = {
   at: Location
   models: Catalog
   busy: boolean
+  registerModal: () => () => void
   error: string
   modelError: string
   run: (cmd: Command, at?: Location, onItem?: (id: string) => void) => Promise<boolean>

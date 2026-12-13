@@ -49,6 +49,7 @@ export type Episode = {
   drafts: TextVersion[]
 }
 export type Target = { project: string; episode: string }
+export type DraftReview = Target & { workspace: string; id: string }
 export type Location = Target & { revision: number }
 export type Media = 'image' | 'video'
 export const defaultConcurrency = { image: 4, video: 2, render: 1 }

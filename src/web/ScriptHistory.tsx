@@ -57,25 +57,30 @@ export function ScriptHistory({ disabled, preview }: {
         版本历史
       </Button>
       {open && (
-        <Modal title="版本历史" drawer close={() => setOpen(false)}>
+        <Modal title="版本历史" style="zf-form" close={() => setOpen(false)}>
           <ToggleGroup
             type="single"
+            aria-label="版本类型"
+            className="zf:w-full"
             value={drafts ? 'drafts' : 'versions'}
             onValueChange={(v) => { if (v) setDrafts(v === 'drafts') }}
           >
             <ToggleGroupItem value="versions">剧本版本</ToggleGroupItem>
-            <ToggleGroupItem value="drafts">AI 草稿</ToggleGroupItem>
+            <ToggleGroupItem value="drafts">AI 草稿{ep.drafts.length > 0 && ' · ' + ep.drafts.length}</ToggleGroupItem>
           </ToggleGroup>
           {!drafts && (
-            <section>
+            <div className="zf-between zf:flex-wrap zf:rounded-lg zf:bg-muted zf:p-3">
               <strong>当前正文{ep.script && current && ' · V' + current.number + ' · ' + labels[current.source]}</strong>
-              <small>{ep.name} · {ep.script.length} 字</small>
-            </section>
+              <small className="zf:truncate">{ep.name} · {ep.script.length} 字</small>
+            </div>
           )}
-          {!items.length && (
-            <p>{drafts ? '生成的剧本和拆解草稿会保存在这里。' : '暂无历史版本。手动编辑每 5 分钟合并为一个版本，替换正文前会自动留存原文。'}</p>
-          )}
-          <div className="zf:grid zf:min-w-0 zf:grid-cols-1">
+          <div
+            key={drafts ? 'drafts' : 'versions'}
+            className="zf:grid zf:max-h-[52dvh] zf:min-w-0 zf:auto-rows-max zf:grid-cols-1 zf:overflow-y-auto zf:overscroll-contain zf:p-1"
+          >
+            {!items.length && (
+              <p>{drafts ? '生成的剧本和拆解草稿会保存在这里。' : '暂无历史版本。手动编辑每 5 分钟合并为一个版本，替换正文前会自动留存原文。'}</p>
+            )}
             {items.map((item) => (
               <Button
                 key={item.id}

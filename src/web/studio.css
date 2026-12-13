@@ -763,13 +763,7 @@
     overflow-wrap: anywhere;
     user-select: text;
   }
-  & [data-slot='sheet-content'] {
-    padding-top: calc(24px + var(--dsh-frame-top-clearance, 0px));
-  }
-  & [data-slot='sheet-content'] > [data-slot='dialog-close'] {
-    top: calc(16px + var(--dsh-frame-top-clearance, 0px));
-  }
-  & :is([data-slot='sheet-content'], .zf-jobs, .zf-guide) section {
+  & :is(.zf-jobs, .zf-guide) section {
     gap: 8px;
   }
   & :is(.zf-jobs, .zf-guide) section:last-child {

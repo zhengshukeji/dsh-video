@@ -26,7 +26,7 @@ import { ProjectSettings } from './ProjectSettings.tsx'
 import { StyleButton } from './StylePresets.tsx'
 import { ScriptHistory, type ScriptPreview } from './ScriptHistory.tsx'
 import { exampleScript } from './script-example.ts'
-import { studioTitle, textModes as modes, type Location, type TextMode } from '../shared/studio.ts'
+import { studioTitle, textModes as modes, type DraftReview, type Location, type TextMode } from '../shared/studio.ts'
 
 const formats = ['自由创作', '剧情短片', '连载短剧', '产品广告', '知识科普', '生活记录'] as const
 const examples: Record<typeof formats[number], string> = {
@@ -52,9 +52,20 @@ type SaveStatus = 'idle' | 'saving' | 'saved' | { error: string }
 
 export type ScriptDraft = { script: string; saved: string }
 
-export type StudioChat = { sessionId: string; model?: string; send(text: string, requestId: string): Promise<void> }
+export type StudioChat = {
+  sessionId: string
+  model?: string
+  review?: DraftReview
+  send(text: string, requestId: string): Promise<void>
+}
 
-export function Script({ drafts, chat }: { drafts: Map<string, ScriptDraft>; chat?: StudioChat }) {
+export function Script({ drafts, chat, ready, queueReview, reviewed }: {
+  drafts: Map<string, ScriptDraft>
+  chat?: StudioChat
+  ready?: string
+  queueReview: (review: DraftReview) => void
+  reviewed: (id: string) => void
+}) {
   const { p, ep, at, send, busy, unsaved, snapshot, refresh, run, report, tab } = useWork()
   const scriptFile = useRef<HTMLInputElement>(null)
   const editor = useRef<HTMLTextAreaElement>(null)
@@ -66,9 +77,8 @@ export function Script({ drafts, chat }: { drafts: Map<string, ScriptDraft>; cha
   const pending = saveStatus === 'saving'
   const saveError = typeof saveStatus === 'object' ? saveStatus.error : ''
   const model = chat?.model ?? snapshot.textModel
-  const [submitted, setSubmitted] = useState<string[]>([])
   const [sent, setSent] = useState<string>()
-  const { control, register, handleSubmit, getValues, formState: { errors } } = useForm({
+  const { control, register, handleSubmit, getValues, formState: { errors } } = useForm<z.infer<typeof creationSchema>>({
     resolver: zodResolver(creationSchema),
     defaultValues: { format: '自由创作', length: '自动', seconds: '', instruction: '' },
   })
@@ -178,9 +188,9 @@ export function Script({ drafts, chat }: { drafts: Map<string, ScriptDraft>; cha
         cmd: { op: 'text', mode: op, session: chat.sessionId },
         at: target,
       })
-      const prompt = `请用${studioTitle}为《${p.name}》的「${ep.name}」${modes[op]}，只保存草稿供我预览。（创作编号 ${request}）`
+      const prompt = `请用${studioTitle}为《${p.name}》的「${ep.name}」${modes[op]}。只做这一步，保存草稿后停下等我预览，不自动采用或继续制作。（创作编号 ${request}）`
       await chat.send([prompt, brief, instruction && '补充要求：' + instruction].filter(Boolean).join('\n'), id)
-      setSubmitted((ids) => [...ids, id])
+      queueReview({ id, workspace: snapshot.workspace, project: p.id, episode: ep.id })
       setSent(id)
     } catch (e) {
       delete nextSubmit.current[op]
@@ -189,27 +199,26 @@ export function Script({ drafts, chat }: { drafts: Map<string, ScriptDraft>; cha
       selectMode(undefined)
     }
   }
-  // 主会话接收消息时还没有草稿。等对应编号写回，避免打开其他会话的结果。
-  const ready = submitted.find((id) => ep.drafts.some((d) => d.id === id && !d.applied))
   useEffect(() => {
-    if (!ready || preview || styleOpen || dirty || pending) return
+    if (!ready || preview || styleOpen || dirty || pending || mode) return
     let active = true
     void send<ScriptPreview>('/command', { at, cmd: { op: 'draft', id: ready } })
       .then((value) => {
         if (!active) return
-        setSubmitted((ids) => ids.filter((id) => id !== ready))
+        reviewed(ready)
         show(value)
       })
       .catch((err) => {
         if (!active) return
-        setSubmitted((ids) => ids.filter((id) => id !== ready))
+        reviewed(ready)
         report(err)
       })
     return () => { active = false }
-  }, [ready, preview, styleOpen, dirty, pending, at.revision])
+  }, [ready, preview, styleOpen, dirty, pending, mode, at.revision, reviewed])
   const version = preview?.id && ep.history?.find((v) => v.id === preview.id)
+  const draft = preview?.id ? ep.drafts.find((v) => v.id === preview.id) : undefined
   const breakdown = preview?.draft.shots
-  const alreadyAdded = breakdown && ep.drafts.some((v) => v.id === preview?.id && v.applied)
+  const alreadyAdded = breakdown && draft?.applied
   const historyDisabled = dirty || pending || !!mode || busy
   function closePreview() {
     show(undefined)
@@ -237,7 +246,13 @@ export function Script({ drafts, chat }: { drafts: Map<string, ScriptDraft>; cha
       <div className="zf-bar zf:min-h-9">
         <h1>剧本</h1>
         <div className="zf-row">
-          <ScriptHistory disabled={historyDisabled} preview={show} />
+          <ScriptHistory
+            disabled={historyDisabled}
+            preview={(value) => {
+              if (value.id) reviewed(value.id)
+              show(value)
+            }}
+          />
           {script && importButton}
           <input
             ref={scriptFile}
@@ -491,14 +506,25 @@ export function Script({ drafts, chat }: { drafts: Map<string, ScriptDraft>; cha
       {styleOpen && <ProjectSettings styleOnly close={() => setStyleOpen(false)} />}
       {preview && (
         <Modal
-          title={version ? '剧本版本 V' + version.number : breakdown ? '拆解预览' : '剧本预览'}
+          title={version ? '剧本版本 V' + version.number : breakdown ? '拆解预览' : preview.id ? '剧本预览' : '导入预览'}
           close={closePreview}
           style="zf-wide"
         >
+          {draft && (
+            <small className="zf:wrap-anywhere">
+              {p.name} / {ep.name} · {modes[draft.mode]}{preview.draft.script && ' · ' + preview.draft.script.length + ' 字'}
+            </small>
+          )}
           {preview.draft.script !== undefined ? (
             <>
               {version && <small>恢复前会保留当前正文，资产和分镜不受影响。</small>}
-              <p className="zf-wrap">{preview.draft.script}</p>
+              {draft && !draft.applied && (
+                <p>
+                  {ep.script ? '替换后可在版本历史里找回原文。' : '采用后写入本集正文。'}
+                  需要分镜时再点「提取资产与分镜」。
+                </p>
+              )}
+              <p className="zf-wrap" tabIndex={0}>{preview.draft.script}</p>
             </>
           ) : (
             <>
@@ -533,7 +559,8 @@ export function Script({ drafts, chat }: { drafts: Map<string, ScriptDraft>; cha
           <footer>
             {preview.id && (
               <Button
-                variant="destructive"
+                variant={deleting ? 'destructive' : 'danger-ghost'}
+                className="zf:mr-auto"
                 disabled={busy}
                 onClick={async () => {
                   if (!deleting) return confirmDelete(true)
@@ -543,10 +570,10 @@ export function Script({ drafts, chat }: { drafts: Map<string, ScriptDraft>; cha
                 {deleting ? '确认删除' : version ? '删除版本' : '删除草稿'}
               </Button>
             )}
-            <Button variant="outline" onClick={closePreview}>取消</Button>
+            <Button variant="outline" onClick={closePreview}>{draft && !draft.applied ? '保留草稿' : '取消'}</Button>
             {!alreadyAdded && (
               <Button disabled={historyDisabled} onClick={() => applyPreview(preview)}>
-                {version ? '恢复此版本' : breakdown ? '复用同名资产并追加分镜' : '替换剧本'}
+                {version ? '恢复此版本' : breakdown ? '复用同名资产并追加分镜' : ep.script ? '替换剧本' : '采用剧本'}
               </Button>
             )}
           </footer>

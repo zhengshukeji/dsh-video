@@ -5,12 +5,20 @@
 
 import type { ChatAgent, DraftRequests } from './text.ts'
 import type { Studio } from '../core/studio.ts'
-import { check, lookup } from '../core/store.ts'
+import { readText } from '../core/scripts.ts'
+import { check, lookup, string } from '../core/store.ts'
 import { checkOrigin, safeError } from '../models/gateway.ts'
-import type { Command, Draft, Generate, Location, Mutation, Publish, Snapshot, TextMode } from '../shared/studio.ts'
+import type {
+  Command, Draft, DraftReview, Generate, Location, Mutation, Publish, Snapshot, Target, TextMode,
+} from '../shared/studio.ts'
 import { assetCategories, ratios, studioModel, textModes } from '../shared/studio.ts'
 
 type Execution = { agent: ChatAgent; signal: AbortSignal }
+type Turn = {
+  full?: Target & { workspace: string }
+  request?: string
+  stage?: 'storyboard' | 'done'
+}
 type Answer = { answers: { id: string; selected: string[]; custom?: string }[] }
 export interface ToolHost {
   tools: {
@@ -18,7 +26,11 @@ export interface ToolHost {
       name: string
       description: string
       parameters: object
-      output: { schema: object; render: (args: unknown, value: string) => { type: 'text'; text: string }[] }
+      output: {
+        schema: object
+        render: (args: unknown, value: string) => { type: 'text'; text: string }[]
+        presentationMeta?(args: unknown, value: string): { studioDraft: DraftReview } | null
+      }
       execute(args: Record<string, unknown>, exec: Execution): Promise<string>
     }): unknown
   }
@@ -37,28 +49,78 @@ const asset = {
   prompt: text,
 }
 const output = { schema: text, render: (_: unknown, value: string) => [{ type: 'text' as const, text: value }] }
+const draftOutput = {
+  ...output,
+  // 仅传定位信息，工作台仍按最新项目版本读取草稿正文。
+  presentationMeta(_: unknown, value: string) {
+    const { preview, workspace, project, episode, id } = JSON.parse(value)
+    return preview ? { studioDraft: { workspace, project, episode, id } } : null
+  },
+}
+
+function sameTarget(target: Target & { workspace: string }, s: Snapshot) {
+  return target.workspace === s.workspace && target.project === s.current?.project && target.episode === s.current.episode
+}
+
+// 同一轮可以查进度、读资料，但不能把写稿、采用、拆解和生成串成一批工具调用。
+function checkStep(turn: Turn, name: string, args: Record<string, unknown>, s: Snapshot) {
+  const inspecting = name === 'context' && args.request === undefined && args.mode === undefined && args.fullWorkflow !== true
+  if (inspecting || name === 'models' || name === 'tasks') return
+  check(turn.stage !== 'done', '本步已结束，请告知用户结果，等用户下一条指令再继续')
+  if (turn.request) {
+    check(
+      (name === 'text' || name === 'context') && args.request === turn.request && args.fullWorkflow !== true,
+      '请先按创作编号完成本次草稿，不要修改正文或继续其他步骤',
+    )
+    return
+  }
+  if (turn.full) {
+    const otherEpisode = args.op === 'episode' || (args.op === 'renameEpisode' && args.id !== turn.full.episode)
+    check(
+      sameTarget(turn.full, s) && name !== 'project' && !otherEpisode,
+      '一条龙仅限确认时的项目和分集，请停止并核对目标',
+    )
+    check(args.request === undefined, '一条龙只采用本轮新建的草稿，请用 mode 获取新的创作编号')
+  }
+  if (turn.stage === 'storyboard') {
+    check(
+      name === 'edit' && !['script', 'apply', 'episode'].includes(String(args.op)),
+      '请先让用户核对资产和分镜，等待下一条指令再继续',
+    )
+  }
+}
 
 export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftRequests) {
-  type Run = (args: Record<string, unknown>, at: Location | undefined, exec: Execution, snapshot: Snapshot) => Promise<unknown>
+  const turns = new Map<string, Turn>()
+  type Run = (
+    args: Record<string, unknown>, at: Location | undefined, exec: Execution, snapshot: Snapshot, turn: Turn,
+  ) => Promise<unknown>
   function tool(name: string, description: string, props: object, required: string[], run: Run) {
     ctx.tools.register({
       name: 'video-' + name,
       description,
       parameters: { ...object(props), required },
-      output,
+      output: name === 'text' ? draftOutput : output,
       async execute(args, exec) {
         check(exec.agent, '需要从桌面端主对话调用')
         try {
+          const session = exec.agent.session.id
+          let turn = turns.get(session)
+          if (!turn) {
+            // 工作台发出的任务在宿主接收时就已选定步骤，不允许先绕道直接写入。
+            turn = { request: drafts.running(session) }
+            turns.set(session, turn)
+          }
           const snapshot = studio.snapshot()
-          return JSON.stringify(await run(args, snapshot.current, exec, snapshot))
+          checkStep(turn, name, args, snapshot)
+          return JSON.stringify(await run(args, snapshot.current, exec, snapshot, turn))
         } catch (err) {
           throw new Error(safeError(err))
         }
       },
     })
   }
-  async function confirm(exec: Execution, title: string, detail: string) {
-    const yes = '确认执行'
+  async function confirm(exec: Execution, title: string, detail: string, yes = '确认执行') {
     const result = await ctx.userQuestions
       .ask({
         agent: exec.agent,
@@ -80,17 +142,37 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
     const answer = result.answers.find((a) => a.id === 'video-approval')
     return answer?.selected.length === 1 && answer.selected[0] === yes && !answer.custom?.trim()
   }
-  function paid(cmd: Command, at: Location | undefined, exec: Execution) {
-    return studio.perform(cmd, at, exec.signal, {
-      approve: (summary) => confirm(exec, '使用整数云模型生成并按量计费？', summary),
-    })
-  }
   tool(
     'context',
-    '查看当前影视项目。工作台消息带创作编号时只传 request，读取提交时的资料。主聊天直接创作草稿时传 mode，获取资料和新编号。请亲自创作，再用 video-text 保存。',
-    { request: text, mode: choices(...Object.keys(textModes)) },
+    '查看当前影视项目。工作台消息带创作编号时只传 request。主聊天创作时传 mode 获取资料和编号，再用 video-text 保存。默认每次只做用户要求的一步。',
+    {
+      request: text,
+      mode: choices(...Object.keys(textModes)),
+      fullWorkflow: {
+        type: 'boolean',
+        description: '仅当用户明确要求一条龙制作本集时传 true，主会话会向用户请求本次授权。不可与 request 同用。',
+      },
+    },
     [],
-    async ({ request, mode }, _, exec, s) => {
+    async ({ request, mode, fullWorkflow }, at, exec, s, turn) => {
+      if (fullWorkflow === true && !turn.full) {
+        check(request === undefined && !turn.request, '工作台创作请求只保存草稿，不能开启一条龙')
+        check(at && s.project, '请先选择或新建影视项目')
+        const ep = lookup(s.project.episodes, at.episode)
+        turn.stage = 'done'
+        check(await confirm(
+          exec,
+          '允许一条龙制作本集？',
+          `《${s.project.name}》 / ${ep.name}\n本轮可直接采用新剧本、追加分镜并继续制作到成片。生成图片和视频仍会逐批确认费用。`,
+          '同意一条龙制作',
+        ), '已取消一条龙制作，请等用户下一条指令')
+        exec.signal.throwIfAborted()
+        const target = { workspace: s.workspace, project: at.project, episode: at.episode }
+        const latest = studio.snapshot()
+        check(sameTarget(target, latest) && latest.current?.revision === at.revision, '项目或分集已变化，请重新确认')
+        turn.full = target
+        turn.stage = undefined
+      }
       if (request !== undefined || mode !== undefined) {
         check(studioModel(exec.agent.model.current()), '请在主会话选择整数云模型')
         const session = exec.agent.session.id
@@ -99,7 +181,9 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
           const ep = lookup(s.project.episodes, s.current.episode)
           request = drafts.prepare(s.project, ep, mode as TextMode, session, s.workspace, true).request
         }
-        return { request, ...drafts.get(String(request), session, s.workspace).source }
+        const task = drafts.get(String(request), session, s.workspace)
+        turn.request = String(request)
+        return { request, ...task.source, fullWorkflow: !!turn.full }
       }
       const p = s.project
       const projects = s.projects.map(({ id, name, updated, ratio, count, cover }) => ({
@@ -110,6 +194,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
       return {
         projects,
         current: s.current,
+        fullWorkflow: !!turn.full && !turn.stage && sameTarget(turn.full, s),
         name: p.name,
         models: { image: p.models.image, edit: p.models.edit, video: p.models.video },
         style: p.style,
@@ -143,7 +228,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
   )
   tool(
     'edit',
-    '编辑当前项目。episode 添加分集，renameEpisode 传分集 id 和新名称 name 改名，不切换分集。script 写剧本，asset/shot 传 values 新建或带 id 局部修改，shot.assets 使用资产 ID。duplicate 按 id 复制资产或分镜。move 的 index 从 0 起。version 采用历史文件，discard 删除版本。apply 用 id 应用当前分集的 video-text 草稿，先展示预览并取得用户同意。原分镜保留。',
+    '编辑当前项目。episode 添加分集，renameEpisode 传分集 id 和新名称 name 改名，不切换分集。script 仅用于用户要求直接写入的现成文案，创作请用 video-text。asset/shot 传 values 新建或带 id 局部修改，shot.assets 使用资产 ID。duplicate 按 id 复制资产或分镜。move 的 index 从 0 起。version 采用历史文件，discard 删除版本。用户要求采用旧草稿时用 apply 传 id。script 和 apply 均需确认，原分镜保留。',
     {
       op: choices(
         'settings',
@@ -174,7 +259,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
       }),
     },
     ['op'],
-    async (args, at, exec, snapshot) => {
+    async (args, at, exec, snapshot, turn) => {
       check(
         [
           'settings',
@@ -192,9 +277,26 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
         ].includes(String(args.op)),
         '无效编辑操作',
       )
-      if (args.op === 'apply') {
-        return studio.perform({ op: 'apply', id: String(args.id) }, at, exec.signal)
+      if (args.op === 'apply' || args.op === 'script') {
+        const p = snapshot.project
+        check(p && at, '请选择影视项目')
+        const ep = lookup(p.episodes, at.episode)
+        const cmd = args.op === 'apply'
+          ? { op: 'apply' as const, id: string(args.id, true) }
+          : { op: 'script' as const, script: string(args.script) }
+        const draft: Draft = cmd.op === 'apply' ? readText(p, ep, cmd.id).draft : cmd
+        const title = draft.script === undefined ? '采用这份拆解并追加分镜？'
+          : !draft.script.trim() ? '清空本集剧本？'
+          : ep.script ? '替换本集剧本？' : '采用这份剧本？'
+        const preview = draft.script ?? [
+          ...(draft.assets ?? []).map((a) => a.kind + ' · ' + a.name),
+          ...(draft.shots ?? []).map((shot, i) => `${i + 1}. ${shot.description}（${shot.seconds} 秒）`),
+        ].join('\n')
+        turn.stage = 'done'
+        check(await confirm(exec, title, `《${p.name}》 / ${ep.name}\n\n${preview}`), '已取消，正文和分镜未改动')
+        return studio.perform(cmd, at, exec.signal, undefined, snapshot.workspace)
       }
+      if (!turn.full && (args.op === 'asset' || args.op === 'shot')) turn.stage = 'storyboard'
       if (args.op === 'discard' || args.op === 'remove') {
         const { project: p } = snapshot
         check(p && at, '请选择影视项目')
@@ -216,7 +318,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
   )
   tool(
     'text',
-    '保存主会话自己创作的草稿，不调用模型，不修改正文。request 沿用 video-context 返回的编号。生成或润色传完整 script，续写只传新增正文。拆解传 assets 和 shots，镜头的 assets 填资产名称。保存后等待用户预览确认。',
+    '保存主会话创作的草稿。request 沿用 video-context 返回的编号。生成或润色传完整 script，续写只传新增正文。拆解传 assets 和 shots，镜头的 assets 填资产名称。默认保存后立即停下等用户预览。已获本轮一条龙授权时工具会直接采用，请勿重复应用。',
     {
       request: text,
       script: text,
@@ -224,13 +326,33 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
       shots: { type: 'array', items: object(shot) },
     },
     ['request'],
-    async (args, _, exec, snapshot) => {
+    async (args, at, exec, snapshot, turn) => {
       checkOrigin()
       const model = studioModel(exec.agent.model.current())
       check(model, '请在主会话选择整数云模型')
-      const result = drafts.save(String(args.request), exec.agent.session.id, snapshot.workspace, model, args as Draft)
+      const request = String(args.request)
+      const session = exec.agent.session.id
+      const { original, ...result } = drafts.save(request, session, snapshot.workspace, model, args as Draft)
       studio.events.notify('state')
-      return result
+      turn.stage = 'done'
+      // 草稿始终写回原分集。授权后如果切了目标或改过正文，也留给用户手动核对。
+      if (!at || result.project !== at.project || result.episode !== at.episode) {
+        return { ...result, status: '项目或分集已切换，请告知用户回原分集的「版本历史 → AI 草稿」预览，停止后续操作' }
+      }
+      if (!turn.full || !sameTarget(turn.full, snapshot) || lookup(snapshot.project!.episodes, at.episode).script !== original) {
+        return {
+          ...result,
+          preview: true,
+          workspace: snapshot.workspace,
+          status: turn.full
+            ? '创作期间正文已变化，已暂停一条龙制作，请用户核对草稿。'
+            : '草稿已保存，请告知用户预览，等待下一条指令。不要自动采用或继续制作。',
+        }
+      }
+      await studio.perform({ op: 'apply', id: result.id }, at, exec.signal, undefined, snapshot.workspace)
+      turn.request = undefined
+      turn.stage = undefined
+      return { ...result, applied: true, status: '已按本次一条龙授权采用，请核对项目后继续下一步，勿重复应用' }
     },
   )
   tool(
@@ -247,16 +369,28 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
       reference: { type: 'boolean' },
     },
     ['kind', 'ids'],
-    (args, at, exec) => paid({ op: 'generate', input: args as Generate }, at, exec),
+    async (args, at, exec, _, turn) => {
+      const result = await studio.perform({ op: 'generate', input: args as Generate }, at, exec.signal, {
+        approve: (summary) => {
+          turn.stage = 'done'
+          return confirm(exec, '使用整数云模型生成并按量计费？', summary)
+        },
+      })
+      if (turn.full) turn.stage = undefined
+      return result
+    },
   )
   tool(
     'tasks',
     '查询影视工作台任务进度及成品路径。可按任务 ID 筛选，stop 停止尚未提交的排队任务。',
     { task: text, stop: { type: 'boolean' } },
     [],
-    async (args, at, exec, { jobs, root }) => {
+    async (args, at, exec, { jobs, root }, turn) => {
       if (args.stop) {
         const task = lookup(jobs, String(args.task))
+        if (turn.full) {
+          check(task.project === turn.full.project && task.episode === turn.full.episode, '只能操作已确认分集的任务')
+        }
         check(task.state === 'queued', '只允许停止排队任务')
         return studio.perform({ op: 'stop', project: task.project, task: task.id }, at, exec.signal)
       }
@@ -268,6 +402,14 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
     'export 按顺序导出当前分集的素材与剧本，render 合成 MP4。music 使用已导入音乐的 file，音量 0 到 100。返回任务号，通过 video-tasks 查结果。',
     { kind: choices('export', 'render'), music: text, original: number, background: number },
     ['kind'],
-    (args, at, exec) => studio.perform({ op: 'publish', input: args as Publish }, at, exec.signal),
+    async (args, at, exec, _, turn) => {
+      const result = await studio.perform({ op: 'publish', input: args as Publish }, at, exec.signal)
+      turn.stage = 'done'
+      return result
+    },
   )
+  return (session: string) => {
+    turns.delete(session)
+    drafts.endTurn(session)
+  }
 }

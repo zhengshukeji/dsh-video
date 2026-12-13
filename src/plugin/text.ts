@@ -71,6 +71,12 @@ export class DraftRequests {
     if (task?.id === id && task.session === session) task.phase = phase
   }
 
+  running(session: string) {
+    for (const [request, task] of this.pending) {
+      if (task.session === session && task.phase === 'running') return request
+    }
+  }
+
   endTurn(session: string) {
     for (const task of this.pending.values()) {
       if (task.session === session && task.phase === 'running') task.phase = 'idle'
@@ -130,6 +136,6 @@ export class DraftRequests {
     })
     clearTimeout(task.expiry)
     this.pending.delete(request)
-    return { id, project, episode, status: '草稿已保存，等待用户预览确认' }
+    return { id, project, episode, original: source.script }
   }
 }

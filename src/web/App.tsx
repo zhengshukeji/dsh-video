@@ -11,7 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Progress } from '@/components/ui/progress'
 import { StudioPortal } from '@/components/ui/portal'
 import { api, defaultConcurrency, maxConcurrency, mediaUrl, ratios } from '../shared/studio.ts'
-import type { Catalog, Command, Location, Snapshot, Summary } from '../shared/studio.ts'
+import type { Catalog, Command, DraftReview, Location, Snapshot, Summary } from '../shared/studio.ts'
 import { call, Context, useWork } from '@/work'
 import { restoreRoute, type Navigation, type Page, type Route } from './navigation.ts'
 import { Modal } from '@/components/common/modal'
@@ -95,6 +95,11 @@ export function App({
   const [modelError, modelFail] = useState('')
   const [models, list] = useState(noModels)
   const [modal, show] = useState<'settings' | 'jobs' | 'help' | { exportId: string }>()
+  const [modalCount, setModalCount] = useState(0)
+  const registerModal = useCallback(() => {
+    setModalCount((n) => n + 1)
+    return () => setModalCount((n) => n - 1)
+  }, [])
   const [busy, working] = useState(false)
   const [error, fail] = useState('')
   const report = useCallback((e: unknown) => fail(e instanceof Error ? e.message : String(e)), [])
@@ -265,6 +270,29 @@ export function App({
   }
   const p = s?.project
   const ep = p?.episodes.find((e) => e.id === s?.current?.episode)
+  // 工作台提交回执和主会话工具结果共用一个编号，切页或重复送达都只预览一次。
+  const [reviews, setReviews] = useState<DraftReview[]>([])
+  const seen = useRef(new Set<string>())
+  const queueReview = useCallback((review: DraftReview) => {
+    if (seen.current.has(review.id)) return
+    seen.current.add(review.id)
+    setReviews((list) => [...list, review])
+  }, [])
+  useEffect(() => {
+    if (!visible || !chat?.review) return
+    queueReview(chat.review)
+    void refresh().catch(report)
+  }, [chat?.review, queueReview, refresh, report, visible])
+  const reviewed = useCallback((id: string) => setReviews((list) => list.filter((r) => r.id !== id)), [])
+  const ready = visible && !modalCount && !busy && p && ep
+    ? reviews.find((r) =>
+        r.workspace === s.workspace && r.project === p.id && r.episode === ep.id &&
+        ep.drafts.some((d) => d.id === r.id && !d.applied),
+      )
+    : undefined
+  useEffect(() => {
+    if (ready && page !== '剧本') tab('剧本')
+  }, [ready, page])
   const tasks = () => show('jobs')
   const running = s?.jobs.filter((t) => t.state === 'running' || t.state === 'queued').length ?? 0
   if (!s)
@@ -285,6 +313,7 @@ export function App({
         at: s.current!,
         models,
         busy,
+        registerModal,
         error,
         modelError,
         run,
@@ -390,7 +419,13 @@ export function App({
               </div>
             ))}
             {!p || !ep ? <Home /> : page === '剧本' ? (
-              <Script drafts={scriptDrafts} chat={chat} />
+              <Script
+                drafts={scriptDrafts}
+                chat={chat}
+                ready={ready?.id}
+                queueReview={queueReview}
+                reviewed={reviewed}
+              />
             ) : page === '资产库' ? (
               <Assets key={assetFilter ? 'missing' : 'all'} missingIds={assetFilter?.ids} />
             ) : <Shots />}

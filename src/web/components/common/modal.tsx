@@ -3,38 +3,33 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useWork } from '@/work'
 import { cn } from '@/lib/utils'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 
 export function Modal({
   title,
   close,
   children,
   style = '',
-  drawer = false,
 }: {
   title: ReactNode
   close: () => void
   children: ReactNode
   style?: string
-  drawer?: boolean
 }) {
-  const { error } = useWork()
+  const { error, registerModal } = useWork()
   const [trigger] = useState(() => document.activeElement)
-  const Root = drawer ? Sheet : Dialog
-  const Content = drawer ? SheetContent : DialogContent
-  const Title = drawer ? SheetTitle : DialogTitle
+  useEffect(registerModal, [registerModal])
   return (
-    <Root
+    <Dialog
       open
       onOpenChange={(open) => {
         if (!open) close()
       }}
     >
-      <Content
+      <DialogContent
         className={cn('zf-modal zf:flex zf:flex-col zf:overflow-hidden', style)}
         aria-describedby={undefined}
         onPointerDownOutside={(event) => event.preventDefault()}
@@ -43,7 +38,7 @@ export function Modal({
           if (trigger instanceof HTMLElement && document.activeElement === document.body) trigger.focus()
         }}
       >
-        <Title className="zf:shrink-0">{title}</Title>
+        <DialogTitle className="zf:shrink-0">{title}</DialogTitle>
         <div className="zf-modal-body">
           {error && (
             <div role="alert" className="zf-fail">
@@ -52,7 +47,7 @@ export function Modal({
           )}
           {children}
         </div>
-      </Content>
-    </Root>
+      </DialogContent>
+    </Dialog>
   )
 }

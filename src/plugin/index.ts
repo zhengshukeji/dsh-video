@@ -108,8 +108,9 @@ export function apply(ctx: Host) {
       if (kind === 'user' && rpcId) drafts.inbox(agent.session.id, rpcId, phases[event])
     })
   }
+  const endTurn = registerTools(ctx, studio, drafts)
   ctx.on('session/event', (session, event) => {
-    if (event.type === 'turn/end') drafts.endTurn(session.id)
+    if (event.type === 'turn/end') endTurn(session.id)
   })
   ctx.on('credentials/reference-updated', (ref) => {
     if (ref.startsWith(prefix)) studio.keyChanged()
@@ -134,6 +135,5 @@ export function apply(ctx: Host) {
       }),
     )
   }
-  registerTools(ctx, studio, drafts)
   ctx.skills.register(videoSkill())
 }
