@@ -24,7 +24,7 @@
 
 1. `~/.zhengshuyun-studio/storage.json` 中保存的目录
 2. 环境变量 `DSH_STUDIO_DIR`
-3. `~/Documents/整数云影视/`
+3. 默认目录 `~/Documents/整数云视频/`。仅当该目录不存在且旧目录 `~/Documents/整数云影视/` 已存在时，沿用旧目录。
 
 每个项目的 `project.json` 保存索引，`episodes/` 保存剧本版本和草稿，`tasks/` 保存任务快照，`exports/` 保存导出结果。复制镜头或资产后，多个版本可能引用同一个媒体文件。
 
