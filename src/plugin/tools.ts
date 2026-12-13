@@ -17,7 +17,7 @@ type Execution = { agent: ChatAgent; signal: AbortSignal }
 type Turn = {
   full?: Target & { workspace: string }
   request?: string
-  stage?: 'storyboard' | 'done'
+  stage?: 'draft' | 'storyboard' | 'done'
 }
 type Answer = { answers: { id: string; selected: string[]; custom?: string }[] }
 export interface ToolHost {
@@ -67,6 +67,8 @@ function checkStep(turn: Turn, name: string, args: Record<string, unknown>, s: S
   const inspecting = name === 'context' && args.request === undefined && args.mode === undefined && args.fullWorkflow !== true
   if (inspecting || name === 'models' || name === 'tasks') return
   check(turn.stage !== 'done', '本步已结束，请告知用户结果，等用户下一条指令再继续')
+  // 工作台消息自带编号，仍须先读取创作资料，不能直接交稿跳过制作方式选择。
+  if (name === 'text') check(turn.stage === 'draft', '请先用 video-context 读取本次创作资料')
   if (turn.request) {
     check(
       (name === 'text' || name === 'context') && args.request === turn.request && args.fullWorkflow !== true,
@@ -107,7 +109,6 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
           const session = exec.agent.session.id
           let turn = turns.get(session)
           if (!turn) {
-            // 工作台发出的任务在宿主接收时就已选定步骤，不允许先绕道直接写入。
             turn = { request: drafts.running(session) }
             turns.set(session, turn)
           }
@@ -120,69 +121,96 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
       },
     })
   }
-  async function confirm(exec: Execution, title: string, detail: string, yes = '确认执行') {
+  async function ask(exec: Execution, id: string, question: object) {
     const result = await ctx.userQuestions
       .ask({
         agent: exec.agent,
         signal: exec.signal,
-        questions: [
-          {
-            id: 'video-approval',
-            question: title,
-            detail,
-            intent: { kind: 'approval', approve: yes, reject: '取消' },
-            options: [{ label: '取消' }, { label: yes }],
-          },
-        ],
+        questions: [{ id, ...question }],
       })
       .catch((err) => {
         if (err.code === 'ASK_CANCELLED') return { answers: [] }
         throw err
       })
-    const answer = result.answers.find((a) => a.id === 'video-approval')
-    return answer?.selected.length === 1 && answer.selected[0] === yes && !answer.custom?.trim()
+    const answer = result.answers.find((a) => a.id === id)
+    return answer?.selected.length === 1 && !answer.custom?.trim() ? answer.selected[0] : undefined
+  }
+  async function confirm(exec: Execution, title: string, detail: string, yes = '确认执行') {
+    const choice = await ask(exec, 'video-approval', {
+      question: title,
+      detail,
+      intent: { kind: 'approval', approve: yes, reject: '取消' },
+      options: [{ label: '取消' }, { label: yes }],
+    })
+    return choice === yes
+  }
+  async function chooseWorkflow(exec: Execution, episode: string) {
+    const step = '一步一步来'
+    const full = '一条龙做到成片'
+    const choice = await ask(exec, 'video-workflow', {
+      question: '这集怎么做？',
+      detail: episode + '\n仅限本轮、本集。生成图片和视频仍会逐批确认费用。',
+      options: [
+        { label: step + '（推荐）', description: '先写剧本给你预览，等你说继续再做下一步。' },
+        { label: full, description: '直接采用新剧本，追加分镜，继续制作到成片。' },
+      ],
+    })
+    // 桌面端会去掉选项的推荐标记，只有明确选中一条龙才授权。
+    check(choice === step || choice === step + '（推荐）' || choice === full, '未选择制作方式，已停止本次创作')
+    return choice === full
   }
   tool(
     'context',
-    '查看当前影视项目。工作台消息带创作编号时只传 request。主聊天创作时传 mode 获取资料和编号，再用 video-text 保存。默认每次只做用户要求的一步。',
+    '查看当前影视项目。工作台消息带创作编号时只传 request。主聊天创作时传 mode 获取资料和编号，再用 video-text 保存。生成剧本前工具会询问制作方式，无需另问。只有返回 fullWorkflow 为 true 才能连续制作。',
     {
       request: text,
       mode: choices(...Object.keys(textModes)),
       fullWorkflow: {
         type: 'boolean',
-        description: '仅当用户明确要求一条龙制作本集时传 true，主会话会向用户请求本次授权。不可与 request 同用。',
+        description: '已有剧本且用户明确要求一条龙制作本集时传 true，主会话会请求本次授权。生成剧本时自动询问，无需传入。不可与 request 同用。',
       },
     },
     [],
     async ({ request, mode, fullWorkflow }, at, exec, s, turn) => {
-      if (fullWorkflow === true && !turn.full) {
-        check(request === undefined && !turn.request, '工作台创作请求只保存草稿，不能开启一条龙')
-        check(at && s.project, '请先选择或新建影视项目')
-        const ep = lookup(s.project.episodes, at.episode)
-        turn.stage = 'done'
-        check(await confirm(
-          exec,
-          '允许一条龙制作本集？',
-          `《${s.project.name}》 / ${ep.name}\n本轮可直接采用新剧本、追加分镜并继续制作到成片。生成图片和视频仍会逐批确认费用。`,
-          '同意一条龙制作',
-        ), '已取消一条龙制作，请等用户下一条指令')
-        exec.signal.throwIfAborted()
-        const target = { workspace: s.workspace, project: at.project, episode: at.episode }
-        const latest = studio.snapshot()
-        check(sameTarget(target, latest) && latest.current?.revision === at.revision, '项目或分集已变化，请重新确认')
-        turn.full = target
-        turn.stage = undefined
-      }
+      check(request === undefined || fullWorkflow !== true, '带创作编号时请只传 request')
+      const session = exec.agent.session.id
       if (request !== undefined || mode !== undefined) {
         check(studioModel(exec.agent.model.current()), '请在主会话选择整数云模型')
-        const session = exec.agent.session.id
         if (request === undefined) {
           check(s.current && s.project, '请先选择或新建影视项目')
           const ep = lookup(s.project.episodes, s.current.episode)
           request = drafts.prepare(s.project, ep, mode as TextMode, session, s.workspace, true).request
         }
-        const task = drafts.get(String(request), session, s.workspace)
+      }
+      const task = request === undefined ? undefined : drafts.get(String(request), session, s.workspace)
+      // 只在首次读取本轮、本集的新剧本任务时询问。旧编号和切走的分集仍只保存草稿。
+      const writing = turn.stage !== 'draft' && task?.source.mode === 'write' && task.phase === 'running' && sameTarget(task, s)
+      if (!turn.full && (writing || fullWorkflow === true)) {
+        check(at && s.project, '请先选择或新建影视项目')
+        const ep = lookup(s.project.episodes, at.episode)
+        const episode = `《${s.project.name}》 / ${ep.name}`
+        turn.stage = 'done'
+        const full = writing
+          ? await chooseWorkflow(exec, episode)
+          : await confirm(
+              exec,
+              '允许一条龙制作本集？',
+              episode + '\n本轮可直接采用新剧本、追加分镜并继续制作到成片。生成图片和视频仍会逐批确认费用。',
+              '同意一条龙制作',
+            )
+        check(writing || full, '已取消一条龙制作，请等用户下一条指令')
+        exec.signal.throwIfAborted()
+        if (full) {
+          const target = { workspace: s.workspace, project: at.project, episode: at.episode }
+          const latest = studio.snapshot()
+          check(sameTarget(target, latest) && latest.current?.revision === at.revision, '项目或分集已变化，请重新确认')
+          turn.full = target
+        }
+        turn.stage = undefined
+      }
+      if (task) {
         turn.request = String(request)
+        turn.stage = 'draft'
         return { request, ...task.source, fullWorkflow: !!turn.full }
       }
       const p = s.project
@@ -194,7 +222,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
       return {
         projects,
         current: s.current,
-        fullWorkflow: !!turn.full && !turn.stage && sameTarget(turn.full, s),
+        fullWorkflow: !!turn.full && turn.stage !== 'done' && sameTarget(turn.full, s),
         name: p.name,
         models: { image: p.models.image, edit: p.models.edit, video: p.models.video },
         style: p.style,

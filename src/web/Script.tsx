@@ -188,7 +188,10 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
         cmd: { op: 'text', mode: op, session: chat.sessionId },
         at: target,
       })
-      const prompt = `请用${studioTitle}为《${p.name}》的「${ep.name}」${modes[op]}。只做这一步，保存草稿后停下等我预览，不自动采用或继续制作。（创作编号 ${request}）`
+      const workflow = op === 'write'
+        ? '请按创作编号读取资料，按我在主会话里选择的方式制作。'
+        : '只做这一步，保存草稿后停下等我预览，不自动采用或继续制作。'
+      const prompt = `请用${studioTitle}为《${p.name}》的「${ep.name}」${modes[op]}。${workflow}（创作编号 ${request}）`
       await chat.send([prompt, brief, instruction && '补充要求：' + instruction].filter(Boolean).join('\n'), id)
       queueReview({ id, workspace: snapshot.workspace, project: p.id, episode: ep.id })
       setSent(id)
