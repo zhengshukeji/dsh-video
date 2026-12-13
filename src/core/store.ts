@@ -27,12 +27,7 @@ import type { Concurrency, Project, Episode, Settings } from '../shared/studio.t
 export const configDir = join(homedir(), '.zhengshuyun-studio')
 const storageFile = join(configDir, 'storage.json')
 const concurrencyFile = join(configDir, 'concurrency.json')
-const defaultRoot = join(homedir(), 'Documents', '整数云视频')
-const legacyRoot = join(homedir(), 'Documents', '整数云影视')
-// 升级时沿用已有的旧目录，避免创建空项目库后找不到原来的作品。
-const initialRoot = resolve(
-  process.env.DSH_STUDIO_DIR || (!existsSync(defaultRoot) && existsSync(legacyRoot) ? legacyRoot : defaultRoot),
-)
+const initialRoot = resolve(process.env.DSH_STUDIO_DIR || join(homedir(), 'Documents', '整数云视频'))
 
 export function configuredConcurrency(): Concurrency {
   if (!existsSync(concurrencyFile)) return defaultConcurrency
