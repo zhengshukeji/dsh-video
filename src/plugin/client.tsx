@@ -66,7 +66,7 @@ const title = () => studioTitle
 const slot = 'sidebar.right.pane.tab'
 const guideSlot = 'sidebar.right.tab.guide.entry'
 
-// 只跟随前台会话新完成的影视创作。加载旧对话、翻历史时不再弹窗。
+// 只跟随前台会话新完成的视频创作。加载旧对话、翻历史时不再弹窗。
 function watchDrafts({ sidebarRight, sessions }: Host) {
   let unsubscribe: (() => void) | undefined
   function follow() {
@@ -96,7 +96,7 @@ function StudioEntry({ useTabInfo }: TabProps) {
   const { tab } = useTabInfo()
   function open() {
     tab.actions.openTab(kind, { replaceTab: true })
-    // 复用已打开的影视标签时，宿主保留「开始」页，需要主动关闭。
+    // 复用已打开的视频标签时，宿主保留「开始」页，需要主动关闭。
     tab.actions.close()
   }
   return (

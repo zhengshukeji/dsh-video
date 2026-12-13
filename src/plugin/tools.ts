@@ -161,7 +161,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
   }
   tool(
     'context',
-    '查看当前影视项目。工作台消息带创作编号时只传 request。主聊天创作时传 mode 获取资料和编号，再用 video-text 保存。生成剧本前工具会询问制作方式，无需另问。只有返回 fullWorkflow 为 true 才能连续制作。',
+    '查看当前视频项目。工作台消息带创作编号时只传 request。主聊天创作时传 mode 获取资料和编号，再用 video-text 保存。生成剧本前工具会询问制作方式，无需另问。只有返回 fullWorkflow 为 true 才能连续制作。',
     {
       request: text,
       mode: choices(...Object.keys(textModes)),
@@ -177,7 +177,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
       if (request !== undefined || mode !== undefined) {
         check(studioModel(exec.agent.model.current()), '请在主会话选择整数云模型')
         if (request === undefined) {
-          check(s.current && s.project, '请先选择或新建影视项目')
+          check(s.current && s.project, '请先选择或新建视频项目')
           const ep = lookup(s.project.episodes, s.current.episode)
           request = drafts.prepare(s.project, ep, mode as TextMode, session, s.workspace, true).request
         }
@@ -186,7 +186,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
       // 只在首次读取本轮、本集的新剧本任务时询问。旧编号和切走的分集仍只保存草稿。
       const writing = turn.stage !== 'draft' && task?.source.mode === 'write' && task.phase === 'running' && sameTarget(task, s)
       if (!turn.full && (writing || fullWorkflow === true)) {
-        check(at && s.project, '请先选择或新建影视项目')
+        check(at && s.project, '请先选择或新建视频项目')
         const ep = lookup(s.project.episodes, at.episode)
         const episode = `《${s.project.name}》 / ${ep.name}`
         turn.stage = 'done'
@@ -307,7 +307,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
       )
       if (args.op === 'apply' || args.op === 'script') {
         const p = snapshot.project
-        check(p && at, '请选择影视项目')
+        check(p && at, '请选择视频项目')
         const ep = lookup(p.episodes, at.episode)
         const cmd = args.op === 'apply'
           ? { op: 'apply' as const, id: string(args.id, true) }
@@ -327,7 +327,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
       if (!turn.full && (args.op === 'asset' || args.op === 'shot')) turn.stage = 'storyboard'
       if (args.op === 'discard' || args.op === 'remove') {
         const { project: p } = snapshot
-        check(p && at, '请选择影视项目')
+        check(p && at, '请选择视频项目')
         const ep = lookup(p.episodes, at.episode)
         const target =
           p.assets.find((a) => a.id === args.id)?.name ??
@@ -335,7 +335,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
         check(
           await confirm(
             exec,
-            '确认删除影视内容？',
+            '确认删除所选内容？',
             [p.name, ep.name, target, args.file].filter(Boolean).join(' / '),
           ),
           '已取消删除',
@@ -410,7 +410,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
   )
   tool(
     'tasks',
-    '查询影视工作台任务进度及成品路径。可按任务 ID 筛选，stop 停止尚未提交的排队任务。',
+    '查询视频工作台任务进度及成品路径。可按任务 ID 筛选，stop 停止尚未提交的排队任务。',
     { task: text, stop: { type: 'boolean' } },
     [],
     async (args, at, exec, { jobs, root }, turn) => {

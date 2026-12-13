@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export const studioTitle = '整数云 AI 影视'
+export const studioTag = 'AI 视频'
+export const studioTitle = '整数云 ' + studioTag
 
 export const endpoints = {
   image: '/v1/images/generations',

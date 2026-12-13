@@ -5,6 +5,7 @@
 
 import wordmark from '@/zhengshuyun-black.svg?inline'
 import { Badge } from '@/components/ui/badge'
+import { studioTag } from '../../../shared/studio.ts'
 
 export function StudioBrand() {
   return (
@@ -19,7 +20,7 @@ export function StudioBrand() {
         variant="secondary"
         className="zf:h-3/4 zf:rounded-[3px] zf:border-0 zf:bg-muted zf:py-0 zf:text-[9px] zf:leading-none zf:font-semibold zf:text-muted-foreground zf:shadow-none"
       >
-        AI 影视
+        {studioTag}
       </Badge>
     </span>
   )

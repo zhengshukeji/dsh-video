@@ -14,7 +14,7 @@ import { check, local } from '../core/store.ts'
 export const origin = 'https://zhengshuyun.com'
 export function checkOrigin() {
   const override = process.env.DSH_DESKTOP_DEV_APP === '1' && process.env.ZHENGSHUYUN_API_ORIGIN
-  check(!override || URL.parse(override)?.href === origin + '/', '影视工作台仅支持整数云线上服务')
+  check(!override || URL.parse(override)?.href === origin + '/', '视频工作台仅支持整数云线上服务')
 }
 export type Credential = (signal: AbortSignal) => Promise<string>
 export const fingerprint = (key: string) => createHash('sha256').update(key).digest('hex')

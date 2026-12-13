@@ -12,7 +12,7 @@ import { createServer as createViteServer } from 'vite'
 import { pickDirectory } from './pick-directory.ts'
 import { Studio } from '../core/studio.ts'
 import { atomic, check, configDir, json } from '../core/store.ts'
-import { api } from '../shared/studio.ts'
+import { api, studioTitle } from '../shared/studio.ts'
 import { safeError } from '../models/gateway.ts'
 
 const config = join(configDir, 'credential.json')
@@ -74,7 +74,7 @@ const vite = await createViteServer({
   server: { middlewareMode: true, hmr: { server } },
   appType: 'spa',
 })
-server.listen(port, '127.0.0.1', () => console.log('整数云 AI 影视 ' + origin))
+server.listen(port, '127.0.0.1', () => console.log(studioTitle, origin))
 function close() {
   studio.close()
   void vite.close()

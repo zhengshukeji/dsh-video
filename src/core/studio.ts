@@ -222,7 +222,7 @@ export class Studio {
         this.jobs.control(cmd, cmd.op)
         return {}
     }
-    check(at, '请先选择或新建影视项目')
+    check(at, '请先选择或新建视频项目')
     // 延迟保存可能在主聊天框切换项目后到达，仍须写回编辑开始时的分集。
     if (!agent && cmd.op === 'script' && cmd.previous !== undefined) {
       const updated = edit(at.project, undefined, (p) => {

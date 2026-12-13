@@ -99,7 +99,7 @@ await copyFile('cordis.patch.yml', join(plugin, 'cordis.patch.yml'))
 await copyFile('src/web/icon.svg', join(plugin, 'icon.svg'))
 // DSH 从 en.json 发现展示文案，默认语言和中文都使用同一份中文内容。
 const display = JSON.stringify({
-  meta: { title: studioTitle, description: '创作剧本、管理资产、生成分镜图和视频，一键合成影片。' },
+  meta: { title: studioTitle, description: '创作剧本、管理资产、生成分镜图和视频，一键成片。' },
 }, null, 2)
 await mkdir(join(plugin, 'locale'), { recursive: true })
 for (const language of ['en', 'zh']) {
