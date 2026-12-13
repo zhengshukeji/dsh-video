@@ -1,0 +1,45 @@
+{
+  "name": "@zhengshuyun/dsh-video",
+  "version": "1.0.0",
+  "description": "整数云 AI 影视工作台",
+  "author": "整数云",
+  "homepage": "https://zhengshuyun.com/",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.2",
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "dev": "node src/server/start.ts",
+    "check": "tsc --noEmit",
+    "build": "node scripts/build.ts",
+    "pack:plugin": "node scripts/build.ts --pack"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/noto-sans-sc": "5.3.2",
+    "@hookform/resolvers": "5.9.2",
+    "@seankit/ffmpeg": "9.0.2",
+    "@seankit/ffprobe": "9.0.2",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "lucide-react": "1.91.0",
+    "radix-ui": "1.8.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-hook-form": "7.93.0",
+    "tailwind-merge": "3.7.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3",
+    "vite": "8.4.2"
+  }
+}
