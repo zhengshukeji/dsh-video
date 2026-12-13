@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { createRequire } from 'node:module'
-import { chmodSync, existsSync } from 'node:fs'
+import { path as ffmpegPath, platformKey } from '@seankit/ffmpeg'
+import { path as ffprobe } from '@seankit/ffprobe'
 import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { execFile } from 'node:child_process'
@@ -13,16 +13,7 @@ import { check, dir, integer, local, uuid } from '../core/store.ts'
 import type { Episode, Project, Publish } from '../shared/studio.ts'
 
 const run = promisify(execFile)
-function binary(name: 'ffmpeg' | 'ffprobe') {
-  const packaged = join(import.meta.dirname, 'bin', name + (process.platform === 'win32' ? '.exe' : ''))
-  if (existsSync(packaged)) {
-    if (process.platform !== 'win32') chmodSync(packaged, 0o755)
-    return packaged
-  }
-  const path = createRequire(import.meta.url)('@seankit/' + name).path
-  check(path, '找不到对应平台的 ' + name)
-  return String(path)
-}
+
 export function outputPlan(p: Project, ep: Episode, options: Publish) {
   check(options.kind === 'export' || options.kind === 'render', '请选择导出方式')
   if (options.music)
@@ -100,8 +91,10 @@ async function compose(
   signal: AbortSignal,
   report: (value: number) => Promise<void>,
 ) {
-  const ffmpeg = binary('ffmpeg')
-  const ffprobe = binary('ffprobe')
+  // 平台组件属于可选依赖，缺失时仍允许编辑剧本和导出素材。
+  const ffmpeg = ffmpegPath
+  check(platformKey(), `暂不支持在 ${process.platform}-${process.arch} 上合成视频`)
+  check(ffmpeg && ffprobe, '视频合成组件未安装完整，请检查网络和安装源，启用可选依赖后重新安装插件')
   const opts = { cwd: tmp, windowsHide: true, signal }
   const execute = (...args: string[]) =>
     run(ffmpeg, ['-nostdin', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file,pipe', ...args], opts)

@@ -5,16 +5,12 @@
 
 import { build } from 'vite'
 import { createHash } from 'node:crypto'
-import { path as ffmpeg } from '@seankit/ffmpeg'
-import { path as ffprobe } from '@seankit/ffprobe'
-import { execFileSync } from 'node:child_process'
-import { basename, dirname, join, resolve } from 'node:path'
-import { copyFile, cp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { copyFile, cp, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import pkg from '../package.json' with { type: 'json' }
 import { studioTitle } from '../src/shared/studio.ts'
 
-const target = process.platform + '-' + process.arch
-if (!ffmpeg || !ffprobe) throw new Error('缺少对应平台的 FFmpeg，请检查 pnpm 可选依赖')
+// 先在临时目录构建，成功后再更新仓库中可直接安装的 lib 目录。
 const plugin = resolve('dist/plugin')
 await rm(plugin, { recursive: true, force: true })
 await mkdir(plugin, { recursive: true })
@@ -36,7 +32,7 @@ const css = Buffer.from(sheets[0].source).toString('utf8')
 const sources = new Map(assets.map((asset) => ['/' + asset.fileName, asset.source]))
 
 // DSH 按包名和内容摘要寻址，让浏览器根据 unicode-range 只取用到的字体分片。
-const fonts = join(plugin, 'lib/assets')
+const fonts = join(plugin, 'assets')
 await mkdir(fonts, { recursive: true })
 const stylesheet: string[] = []
 let offset = 0
@@ -95,7 +91,6 @@ await writeFile(
   }
 });\n`,
 )
-await copyFile('cordis.patch.yml', join(plugin, 'cordis.patch.yml'))
 await copyFile('src/web/icon.svg', join(plugin, 'icon.svg'))
 // DSH 从 en.json 发现展示文案，默认语言和中文都使用同一份中文内容。
 const display = JSON.stringify({
@@ -105,39 +100,7 @@ await mkdir(join(plugin, 'locale'), { recursive: true })
 for (const language of ['en', 'zh']) {
   await writeFile(join(plugin, 'locale', language + '.json'), display)
 }
-await writeFile(
-  join(plugin, 'package.json'),
-  JSON.stringify(
-    {
-      name: pkg.name,
-      version: pkg.version,
-      author: pkg.author,
-      homepage: pkg.homepage,
-      license: pkg.license,
-      description: pkg.description,
-      type: 'module',
-      main: 'index.js',
-      exports: {
-        '.': './index.js',
-        './client': './client.js',
-        './package.json': './package.json',
-        './locale/*.json': './locale/*.json',
-        './icon': './icon.svg',
-        './assets/*': './lib/assets/*',
-      },
-      engines: { dsh: '>=0.2.3-alpha.4 <0.3.0 || ~1.0.0-SNAPSHOT' },
-      os: [process.platform],
-      cpu: [process.arch],
-      dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web' } },
-    },
-    null,
-    2,
-  ),
-)
 
-for (const file of ['LICENSE', 'NOTICE']) {
-  await copyFile(file, join(plugin, file))
-}
 for (const family of ['geist', 'noto-sans-sc']) {
   await copyFile(
     'node_modules/@fontsource-variable/' + family + '/LICENSE',
@@ -145,18 +108,6 @@ for (const family of ['geist', 'noto-sans-sc']) {
   )
 }
 await copyFile('src/web/components/ui/LICENSE.md', join(plugin, 'LICENSE-shadcn.md'))
-await mkdir(join(plugin, 'bin'), { recursive: true })
-for (const file of [ffmpeg, ffprobe]) {
-  const name = basename(file)
-  await copyFile(file, join(plugin, 'bin', name))
-  for (const note of ['LICENSE', 'BUILDINFO.json', 'README.md']) {
-    await copyFile(resolve(dirname(file), '..', note), join(plugin, 'bin', name + '-' + note))
-  }
-}
-if (process.argv.includes('--pack')) {
-  const out = resolve('dist', target)
-  await mkdir(out, { recursive: true })
-  const pnpm = process.env.npm_execpath
-  if (!pnpm) throw new Error('请使用 pnpm pack:plugin 打包')
-  execFileSync(process.execPath, [pnpm, 'pack', '--pack-destination', out], { cwd: plugin, stdio: 'inherit' })
-}
+
+await rm('lib', { recursive: true, force: true })
+await rename(plugin, 'lib')

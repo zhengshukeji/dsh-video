@@ -6,7 +6,9 @@
 
 - [浏览器调试页](../src/server/start.ts)和[桌面插件](../src/plugin/index.ts)共用项目目录，各自维护当前项目和任务队列。调试页会调用真实模型服务。修改 Node 端代码后需要重启调试服务。
 - 桌面端通过 [client.tsx](../src/plugin/client.tsx) 注册右侧栏，复用宿主的 React。工作台样式使用 `zf:` 前缀，浮层挂载到 `StudioPortal`，避免影响宿主界面。
-- 本地加载插件时，运行 `pnpm build`，将 `dist/plugin` 的绝对路径交给桌面端。每次构建都会重写该目录。安装依赖时需保留可选依赖，FFmpeg 和 FFprobe 由当前平台的依赖包提供。
+- 本地加载插件时，运行 `pnpm build`，将仓库根目录的绝对路径交给桌面端。构建会重新生成 `lib/`，请只修改源码。
+- 扩展市场读取默认分支根目录的 `package.json`，按提交 SHA 安装。发布前运行 `pnpm pack:plugin`，将 `lib/` 和对应源码一起提交。上架或更新时填写仓库首页地址，确认市场读取了包含构建结果的提交。
+- 仓库和通用安装包共用同一份安装清单及 `cordis.patch.yml`。前端依赖在构建时打入客户端或由桌面端提供。FFmpeg 和 FFprobe 由安装器按平台解析可选依赖，安装时需能访问 npm 安装源。
 
 ## 主会话与生成任务
 

@@ -8,6 +8,13 @@ importers:
 
   .:
     dependencies:
+      '@seankit/ffmpeg':
+        specifier: 9.0.2
+        version: 9.0.2
+      '@seankit/ffprobe':
+        specifier: 9.0.2
+        version: 9.0.2
+    devDependencies:
       '@fontsource-variable/geist':
         specifier: 5.3.1
         version: 5.3.1
@@ -17,12 +24,18 @@ importers:
       '@hookform/resolvers':
         specifier: 5.9.2
         version: 5.9.2(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(zod@4.6.7)
-      '@seankit/ffmpeg':
-        specifier: 9.0.2
-        version: 9.0.2
-      '@seankit/ffprobe':
-        specifier: 9.0.2
-        version: 9.0.2
+      '@tailwindcss/vite':
+        specifier: 4.3.5
+        version: 4.3.5(vite@8.4.2(@types/node@24.19.5)(jiti@2.7.0))
+      '@types/node':
+        specifier: 24.19.5
+        version: 24.19.5
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.3)
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
@@ -47,22 +60,6 @@ importers:
       tailwind-merge:
         specifier: 3.7.3
         version: 3.7.3
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@tailwindcss/vite':
-        specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@24.19.5)(jiti@2.7.0))
-      '@types/node':
-        specifier: 24.19.5
-        version: 24.19.5
-      '@types/react':
-        specifier: 19.3.3
-        version: 19.3.3
-      '@types/react-dom':
-        specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.3)
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
@@ -72,6 +69,9 @@ importers:
       vite:
         specifier: 8.4.2
         version: 8.4.2(@types/node@24.19.5)(jiti@2.7.0)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
 packages:
 

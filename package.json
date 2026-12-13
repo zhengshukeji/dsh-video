@@ -7,22 +7,51 @@
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./lib/locale/*.json",
+    "./icon": "./lib/icon.svg",
+    "./assets/*": "./lib/assets/*"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "NOTICE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
   "packageManager": "pnpm@10.33.2",
   "engines": {
-    "node": ">=24.12.0"
+    "node": ">=24.12.0",
+    "dsh": ">=0.2.3-alpha.4 <0.3.0 || ~1.0.0-SNAPSHOT"
   },
   "scripts": {
     "dev": "node src/server/start.ts",
     "check": "tsc --noEmit",
     "build": "node scripts/build.ts",
-    "pack:plugin": "node scripts/build.ts --pack"
+    "pack:plugin": "pnpm run build && pnpm pack --pack-destination dist"
   },
   "dependencies": {
+    "@seankit/ffmpeg": "9.0.2",
+    "@seankit/ffprobe": "9.0.2"
+  },
+  "devDependencies": {
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/noto-sans-sc": "5.3.2",
     "@hookform/resolvers": "5.9.2",
-    "@seankit/ffmpeg": "9.0.2",
-    "@seankit/ffprobe": "9.0.2",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "lucide-react": "1.91.0",
@@ -31,15 +60,9 @@
     "react-dom": "19.3.1",
     "react-hook-form": "7.93.0",
     "tailwind-merge": "3.7.3",
-    "zod": "4.6.7"
-  },
-  "devDependencies": {
-    "@tailwindcss/vite": "4.3.5",
-    "@types/node": "24.19.5",
-    "@types/react": "19.3.3",
-    "@types/react-dom": "19.3.0",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
-    "vite": "8.4.2"
+    "vite": "8.4.2",
+    "zod": "4.6.7"
   }
 }
