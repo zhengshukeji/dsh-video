@@ -5,8 +5,11 @@
 
 import { checkOrigin } from '../models/gateway.ts'
 import { assetFields, shotFields } from '../core/editor.ts'
+import { writeScript } from '../core/scripts.ts'
 import { atomic, check, edit, local, lookup, string, uuid } from '../core/store.ts'
-import { assetCategories, textModes, type Draft, type Episode, type Project, type TextMode } from '../shared/studio.ts'
+import type { Draft, Episode, Project, Target, TextMode } from '../shared/studio.ts'
+import { assetCategories, textModes } from '../shared/studio.ts'
+import { neutralStyle } from '../shared/styles.ts'
 
 export type Selection = { provider: string; model: string }
 export type ChatAgent = { model: { current(): Selection | undefined }; session: { id: string } }
@@ -16,7 +19,7 @@ function source(p: Project, ep: Episode, mode: TextMode) {
     mode,
     project: p.name,
     episode: ep.name,
-    style: p.style,
+    style: mode === 'split' ? neutralStyle(p.style) : p.style,
     ratio: p.ratio,
     script: ep.script,
     assetCategories: assetCategories(p.assets),
@@ -121,21 +124,33 @@ export class DraftRequests {
   get(request: string, session: string, workspace: string) {
     const task = this.pending.get(request)
     check(task && task.session === session, '当前会话找不到这次创作请求，可能已完成或过期，请勿改写其他分集')
-    check(task.workspace === workspace, '项目目录已切换，未保存草稿')
+    check(task.workspace === workspace, '项目目录已切换，未保存创作结果')
     return task
   }
 
-  save(request: string, session: string, workspace: string, model: string, input: Draft) {
+  save(request: string, session: string, workspace: string, model: string, input: Draft, current: Target | undefined) {
     const task = this.get(request, session, workspace)
     const { id, project, episode, source } = task
     const draft = draftFrom(input, source)
+    const active = task.phase === 'running' && current?.project === project && current.episode === episode
+    let changed = false
+    let applied = false
     edit(project, undefined, (p) => {
       const ep = lookup(p.episodes, episode)
+      // 在同一把写锁内核对底稿并写入，避免覆盖排队或创作期间保存的手动修改。
+      changed = ep.script !== source.script
+      if (active && !changed && source.mode !== 'split' && draft.script !== undefined) {
+        writeScript(p, ep, draft.script, source.mode)
+        p.updated = Date.now()
+        p.revision++
+        applied = true
+        return
+      }
       atomic(local(project, 'episodes/' + id + '.json'), draft)
       ep.drafts.unshift({ id, mode: source.mode, created: Date.now(), model })
     })
     clearTimeout(task.expiry)
     this.pending.delete(request)
-    return { id, project, episode, original: source.script }
+    return { id, project, episode, changed, split: source.mode === 'split', applied }
   }
 }

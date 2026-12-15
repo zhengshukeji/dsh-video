@@ -40,7 +40,7 @@ export function readText(p: Project, ep: Episode, id: string) {
 export function discardText(ep: Episode, id: string) {
   const list = ep.history?.some((v) => v.id === id) ? ep.history : ep.drafts
   const index = list.findIndex((v) => v.id === id)
-  check(index >= 0, '版本或草稿已删除，请刷新后重试')
+  check(index >= 0, '剧本版本或拆解记录已删除，请刷新后重试')
   list.splice(index, 1)
   return 'episodes/' + id + '.json'
 }

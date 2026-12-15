@@ -7,7 +7,6 @@ import { useState } from 'react'
 import { ChevronRight, History } from 'lucide-react'
 import { Modal } from '@/components/common/modal'
 import { Button } from '@/components/ui/button'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useWork } from '@/work'
 import type { Draft, Location, ScriptVersion, TextMode } from '../shared/studio.ts'
 
@@ -25,17 +24,22 @@ const labels: Record<ScriptVersion['source'] | TextMode, string> = {
   restore: '恢复版本',
 }
 
-export function ScriptHistory({ disabled, preview }: {
+export function ScriptHistory({ disabled, preview, breakdowns = false }: {
+  breakdowns?: boolean
   disabled: boolean
   preview: (value: ScriptPreview) => void
 }) {
   const { ep, at, send, report } = useWork()
   const [open, setOpen] = useState(false)
-  const [drafts, setDrafts] = useState(false)
   const [loading, setLoading] = useState(false)
-  const versions = ep.history ?? []
   const current = ep.currentVersion
-  const items = drafts ? ep.drafts : versions
+  const title = breakdowns ? '拆解记录' : '版本历史'
+  // 旧项目和创作冲突中保留下来的剧本也能在版本历史里找回。
+  const records = ep.drafts.filter((item) => breakdowns ? item.mode === 'split' : item.mode !== 'split')
+  if (breakdowns && !records.length) return null
+  const items = open && !breakdowns
+    ? [...(ep.history ?? []), ...records].sort((a, b) => b.created - a.created)
+    : records
 
   async function view(id: string) {
     setLoading(true)
@@ -52,34 +56,26 @@ export function ScriptHistory({ disabled, preview }: {
 
   return (
     <>
-      <Button variant="outline" disabled={disabled} onClick={() => setOpen(true)}>
-        <History data-icon="inline-start" />
-        版本历史
+      <Button
+        variant={breakdowns ? 'link' : 'outline'}
+        size={breakdowns ? 'auto' : 'default'}
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+      >
+        {!breakdowns && <History data-icon="inline-start" />}
+        {title}
       </Button>
       {open && (
-        <Modal title="版本历史" style="zf-form" close={() => setOpen(false)}>
-          <ToggleGroup
-            type="single"
-            aria-label="版本类型"
-            className="zf:w-full"
-            value={drafts ? 'drafts' : 'versions'}
-            onValueChange={(v) => { if (v) setDrafts(v === 'drafts') }}
-          >
-            <ToggleGroupItem value="versions">剧本版本</ToggleGroupItem>
-            <ToggleGroupItem value="drafts">AI 草稿{ep.drafts.length > 0 && ' · ' + ep.drafts.length}</ToggleGroupItem>
-          </ToggleGroup>
-          {!drafts && (
+        <Modal title={title} style="zf-form" close={() => setOpen(false)}>
+          {!breakdowns && (
             <div className="zf-between zf:flex-wrap zf:rounded-lg zf:bg-muted zf:p-3">
               <strong>当前正文{ep.script && current && ' · V' + current.number + ' · ' + labels[current.source]}</strong>
               <small className="zf:truncate">{ep.name} · {ep.script.length} 字</small>
             </div>
           )}
-          <div
-            key={drafts ? 'drafts' : 'versions'}
-            className="zf:grid zf:max-h-[52dvh] zf:min-w-0 zf:auto-rows-max zf:grid-cols-1 zf:overflow-y-auto zf:overscroll-contain zf:p-1"
-          >
+          <div className="zf:grid zf:max-h-[52dvh] zf:min-w-0 zf:auto-rows-max zf:grid-cols-1 zf:overflow-y-auto zf:overscroll-contain zf:p-1">
             {!items.length && (
-              <p>{drafts ? '生成的剧本和拆解草稿会保存在这里。' : '暂无历史版本。手动编辑每 5 分钟合并为一个版本，替换正文前会自动留存原文。'}</p>
+              <p>暂无历史版本。手动编辑每 5 分钟合并为一个版本，替换正文前会自动留存原文。</p>
             )}
             {items.map((item) => (
               <Button
@@ -93,7 +89,9 @@ export function ScriptHistory({ disabled, preview }: {
                   <strong>
                     {'number' in item
                       ? 'V' + item.number + ' · ' + labels[item.source]
-                      : labels[item.mode] + (item.applied ? ' · 已采用' : '')}
+                      : item.mode === 'split'
+                        ? item.applied ? '已追加分镜' : '待确认'
+                        : labels[item.mode]}
                   </strong>
                   <small className="zf:truncate">
                     {new Date(item.created).toLocaleString('zh-CN')}

@@ -6,7 +6,8 @@
 import { rmSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { active } from '../shared/studio.ts'
-import type { Catalog, Concurrency, Episode, Generate, Location, Project, Task } from '../shared/studio.ts'
+import type { Asset, Catalog, Concurrency, Episode, Generate, Location, Project, Task } from '../shared/studio.ts'
+import { neutralStyle } from '../shared/styles.ts'
 import {
   alive,
   atomic,
@@ -49,6 +50,35 @@ export function taskInfo(ep: Episode, kind: Task['kind'], label: string, target 
     owner: process.pid,
   }
 }
+
+function appearance(asset: Asset) {
+  const details = asset.description.trim()
+  const name = asset.kind + '「' + asset.name + '」'
+  if (!details) return name
+  const scope = asset.kind === '场景' ? '（空间布局和主光方向以此为准）' : ''
+  return name + scope + '：' + details
+}
+
+function videoSpeech(script: string, dialogue: string) {
+  if (!dialogue) return '无对白，无旁白。'
+  // 旧分镜会把一段旁白拆给多个镜头。只匹配整行或按停顿切出的完整短句，不凭单个词猜说话人。
+  if (!/[：:\n]/.test(dialogue)) {
+    const phrases = (line: string) => line.replace(/[\s\p{P}]+/gu, ' ').trim()
+    const spoken = phrases(dialogue)
+    for (const line of script.split('\n')) {
+      const narration = line.match(/^\s*(?:旁白|画外音)\s*([（(][^）)]+[）)])?\s*[：:](.+)$/)
+      if (!narration || !spoken) continue
+      const body = phrases(narration[2])
+      const whole = body.replaceAll(' ', '') === spoken.replaceAll(' ', '')
+      if (whole || ` ${body} `.includes(` ${spoken} `)) {
+        const voice = narration[1] || '（清晰自然的中音，语速平稳）'
+        return '画外音' + voice + '：“' + dialogue + '”'
+      }
+    }
+  }
+  return '只说以下台词。人物对白匹配口型，画外音不配口型。画面中无人说话时用画外音，不新增出镜人物。\n' + dialogue
+}
+
 export function generatePlan(p: Project, ep: Episode, input: Generate, models: Catalog, key: string): Entry[] {
   const ids = unique(input.ids)
   check(ids.length, '请先选择生成目标')
@@ -56,44 +86,76 @@ export function generatePlan(p: Project, ep: Episode, input: Generate, models: C
   check(kind === 'video' || kind === 'image', '请选择生图或视频')
   if (input.size) check(/^\d{2,5}x\d{2,5}$/.test(input.size), '尺寸应为宽x高，例如 1280x720')
   if (input.quality) check(['auto', 'low', 'medium', 'high'].includes(input.quality), '不支持该质量')
+  const style = neutralStyle(p.style)
   return ids.map((id) => {
     const target = item(p, ep, id)
     const asset = 'kind' in target
     const title = asset ? target.name : '镜头 ' + (ep.shots.indexOf(target) + 1)
     const refs: string[] = []
-    const desc: string[] = [p.style]
-    if (!input.size) desc.push('画幅 ' + p.ratio)
+    const desc: string[] = []
     let seconds: number | undefined
     const useRef = input.reference !== false
     if (kind === 'video') {
       check(!asset, '资产不能直接生成视频，请添加分镜')
       if (target.image.selected && useRef) refs.push(target.image.selected)
-      if (!refs.length)
-        for (const assetId of target.assets) {
-          const a = lookup(p.assets, assetId)
-          desc.push(a.name + '：' + a.description)
+      const summary = target.description.trim()
+      const frame = target.prompt.trim()
+      const motion = target.motion.trim()
+      check(summary || frame || motion, '请填写有效文字')
+      if (refs.length) {
+        desc.push('从所给首帧连续拍摄，延续图中主体外观、空间关系和光线。', motion || summary || frame)
+      } else {
+        // 只用概括补齐缺失的画面或动作，避免把同一个过程描述三次。
+        const visual = frame || summary
+        const action = motion || summary
+        if (visual && action && visual !== action) {
+          desc.push('主体、景别和构图参考以下画面，光线以场景设定为准：' + visual)
+          desc.push('从动作发生前起拍，一个连续镜头，按以下顺序完成一次：' + action)
+        } else {
+          desc.push(action || visual)
         }
+        if (target.assets.length) {
+          desc.push('沿用以下外观，只呈现镜头中指定的主体和部位。')
+          for (const assetId of target.assets) desc.push(appearance(lookup(p.assets, assetId)))
+        }
+      }
       desc.push(
-        string(target.motion || target.description || target.prompt, true),
-        target.dialogue && '对白：' + target.dialogue,
-        '保留对白与现场环境声，不加背景音乐。',
+        videoSpeech(ep.script, target.dialogue.trim()),
+        '保留现场环境声和同步动作音效，不加背景音乐或额外字幕。',
       )
       seconds = integer(input.seconds ?? target.seconds, 1, 30)
     } else if (asset) {
       if (target.image.selected && useRef) refs.push(target.image.selected)
-      desc.push(target.kind + '：' + target.name, target.prompt || target.description)
+      if (target.kind === '场景' && target.description.trim()) {
+        desc.push(appearance(target))
+        if (target.prompt.trim() !== target.description.trim()) desc.push(target.prompt)
+      } else {
+        desc.push(target.kind + '「' + target.name + '」', target.prompt || target.description)
+      }
+      if (refs.length) desc.push('以原图为基础修改，保留未指定变更的外观细节。')
+      if (target.kind === '场景') desc.push('未指定人物时拍摄无人空镜，清楚展示空间布局和光源方向。')
+      if (target.kind === '道具') desc.push('突出道具轮廓和材质，未指定人物时单独展示道具。')
+      if (target.kind === '角色') desc.push('只展示指定角色和出镜部位，清楚呈现外观特征。')
+      desc.push('单幅画面，不额外添加文字、标识或水印。')
     } else {
-      desc.push(string(target.prompt || target.description, true))
+      desc.push(
+        '按指定景别和位置绘制一张首帧。若描述包含动作过程，只画动作即将开始的状态，结果留到视频中。',
+        string(target.prompt || target.description, true),
+      )
+      if (target.assets.length) desc.push('按以下设定匹配外观和场景，姿态和取景以本镜头为准。')
       for (const assetId of target.assets) {
         const a = lookup(p.assets, assetId)
         if (useRef && a.image.selected) refs.push(a.image.selected)
-        desc.push((useRef && a.image.selected ? '参考图' + refs.length + ' ' : '') + a.name + '：' + a.description)
+        desc.push((useRef && a.image.selected ? '参考图' + refs.length + ' ' : '') + appearance(a))
       }
       if (useRef && input.reference === true && target.image.selected) {
         refs.push(target.image.selected)
-        desc.push('以参考图' + refs.length + '为原图修改')
+        desc.push('以参考图' + refs.length + '为原图修改，保留未指定变更的内容。')
       }
+      desc.push('只呈现指定的主体和部位，不额外添加分格、字幕或水印。')
     }
+    if (style) desc.push('画面风格：' + style)
+    if (!input.size) desc.push('画幅 ' + p.ratio)
     const mode = kind === 'image' && refs.length ? 'edit' : kind
     const model =
       (mode === 'edit' && input.editModel) ||

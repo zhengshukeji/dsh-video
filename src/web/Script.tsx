@@ -5,13 +5,12 @@
 
 import { cn } from '@/lib/utils'
 import { panel } from '@/components/common/layout'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { BookOpen, Check, FileText, Info, LoaderCircle, Upload } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { ArrowRight, BookOpen, Check, FileText, Info, LoaderCircle, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Field, FieldGroup, FieldTitle } from '@/components/ui/field'
@@ -26,7 +25,7 @@ import { ProjectSettings } from './ProjectSettings.tsx'
 import { StyleButton } from './StylePresets.tsx'
 import { ScriptHistory, type ScriptPreview } from './ScriptHistory.tsx'
 import { exampleScript } from './script-example.ts'
-import { studioTitle, textModes as modes, type DraftReview, type Location, type TextMode } from '../shared/studio.ts'
+import { missingShotAssets, studioTitle, textModes as modes, type DraftReview, type Location, type TextMode } from '../shared/studio.ts'
 
 const formats = ['自由创作', '剧情短片', '连载短剧', '产品广告', '知识科普', '生活记录'] as const
 const examples: Record<typeof formats[number], string> = {
@@ -67,6 +66,7 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
   reviewed: (id: string) => void
 }) {
   const { p, ep, at, send, busy, unsaved, snapshot, refresh, run, report, tab } = useWork()
+  const creationId = useId()
   const scriptFile = useRef<HTMLInputElement>(null)
   const editor = useRef<HTMLTextAreaElement>(null)
   // 保留手写正文和编辑前的底稿，切回原分集时仍由用户决定如何处理冲突。
@@ -190,10 +190,12 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
       })
       const workflow = op === 'write'
         ? '请按创作编号读取资料，按我在主会话里选择的方式制作。'
-        : '只做这一步，保存草稿后停下等我预览，不自动采用或继续制作。'
+        : op === 'split'
+          ? '保存拆解结果后等我确认，不自动追加分镜。'
+          : '直接更新本集剧本，完成后停下。'
       const prompt = `请用${studioTitle}为《${p.name}》的「${ep.name}」${modes[op]}。${workflow}（创作编号 ${request}）`
       await chat.send([prompt, brief, instruction && '补充要求：' + instruction].filter(Boolean).join('\n'), id)
-      queueReview({ id, workspace: snapshot.workspace, project: p.id, episode: ep.id })
+      if (op === 'split') queueReview({ id, workspace: snapshot.workspace, project: p.id, episode: ep.id })
       setSent(id)
     } catch (e) {
       delete nextSubmit.current[op]
@@ -218,11 +220,23 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
       })
     return () => { active = false }
   }, [ready, preview, styleOpen, dirty, pending, mode, at.revision, reviewed])
+  const [appended, setAppended] = useState<{ start: number; end: number }>()
+  useLayoutEffect(() => {
+    // 拆解落库后才有新资产的 ID，只检查本次追加的镜头。
+    if (!appended || ep.shots.length < appended.end) return
+    const missing = missingShotAssets(p.assets, ep.shots.slice(appended.start, appended.end))
+    if (missing.length) tab('资产库', missing.map((asset) => asset.id))
+    else tab('分镜')
+  }, [appended, ep.shots, p.assets, tab])
   const version = preview?.id && ep.history?.find((v) => v.id === preview.id)
   const draft = preview?.id ? ep.drafts.find((v) => v.id === preview.id) : undefined
   const breakdown = preview?.draft.shots
   const alreadyAdded = breakdown && draft?.applied
   const historyDisabled = dirty || pending || !!mode || busy
+  function previewRecord(value: ScriptPreview) {
+    if (value.id) reviewed(value.id)
+    show(value)
+  }
   function closePreview() {
     show(undefined)
     confirmDelete(false)
@@ -235,28 +249,42 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
       record(value.draft.script)
       setSaveStatus('saved')
       fail('')
-    } else tab('分镜')
+    } else {
+      const start = ep.shots.length
+      setAppended({ start, end: start + (value.draft.shots?.length ?? 0) })
+    }
     closePreview()
   }
-  const importButton = (
-    <Button variant="outline" disabled={historyDisabled} onClick={() => scriptFile.current?.click()}>
-      <Upload data-icon="inline-start" />
-      导入剧本
-    </Button>
+  const waiting = !ep.shots.length && ep.drafts.find(
+    (item) => item.mode === 'split' && !item.applied && item.created >= (ep.currentVersion?.created ?? 0),
   )
   return (
     <>
-      <div className="zf-bar zf:min-h-9">
+      <div className="zf-bar">
         <h1>剧本</h1>
-        <div className="zf-row">
-          <ScriptHistory
-            disabled={historyDisabled}
-            preview={(value) => {
-              if (value.id) reviewed(value.id)
-              show(value)
-            }}
-          />
-          {script && importButton}
+        <div className="zf-row zf-page-actions">
+          <ScriptHistory disabled={historyDisabled} preview={previewRecord} />
+          <Button variant="outline" disabled={historyDisabled} onClick={() => scriptFile.current?.click()}>
+            <Upload data-icon="inline-start" />
+            导入剧本
+          </Button>
+          {waiting ? (
+            <Button
+              disabled={historyDisabled}
+              onClick={() => send<ScriptPreview>('/command', { at, cmd: { op: 'draft', id: waiting.id } })
+                .then(previewRecord).catch(report)}
+            >
+              查看拆解结果<ArrowRight data-icon="inline-end" />
+            </Button>
+          ) : script.trim() ? (
+            <Button disabled={aiDisabled || busy} onClick={() => generate('split')}>
+              提取资产与分镜<ArrowRight data-icon="inline-end" />
+            </Button>
+          ) : (
+            <Button type="submit" form={creationId} disabled={aiDisabled || busy}>
+              生成剧本<ArrowRight data-icon="inline-end" />
+            </Button>
+          )}
           <input
             ref={scriptFile}
             type="file"
@@ -329,11 +357,10 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
               <Empty className="zf:pointer-events-none zf:col-start-1 zf:row-start-1 zf:px-0 zf:py-8">
                 <EmptyHeader>
                   <FileText aria-hidden />
-                  <EmptyTitle>从第一场戏开始</EmptyTitle>
-                  <EmptyDescription>点击空白处写下场景、动作和对白，或直接粘贴正文。</EmptyDescription>
+                  <EmptyTitle>在这里写剧本</EmptyTitle>
+                  <EmptyDescription>写下场景、动作和对白，或直接粘贴正文。</EmptyDescription>
                 </EmptyHeader>
                 <div className="zf-row zf:pointer-events-auto zf:justify-center">
-                  {importButton}
                   <Button
                     variant="outline"
                     disabled={!!mode || conflict}
@@ -394,6 +421,7 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
         </article>
         <aside className={cn(panel, 'zf:grid zf:min-w-0 zf:gap-5 zf:p-5')}>
           <form
+            id={creationId}
             className="zf:grid zf:min-w-0 zf:gap-3"
             noValidate
             onSubmit={handleSubmit(({ format, length, seconds }) => {
@@ -403,13 +431,21 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
               return generate('write', brief.join('\n'))
             })}
           >
-            <h2><Badge variant="secondary">01</Badge>AI 创作</h2>
+            <h2>AI 创作</h2>
             <small className="zf:wrap-anywhere" role="status">
               {sent ? (
                 <span key={sent} className="zf-saved" onAnimationEnd={() => setSent(undefined)}>已发送到主会话</span>
               ) : model ? '主会话　' + model : '使用桌面端主会话'}
             </small>
             <FieldGroup className="zf:gap-3">
+              <label>
+                {script.trim() ? '补充要求' : '创作想法'}（选填）
+                <Textarea
+                  rows={3}
+                  {...register('instruction')}
+                  placeholder={script.trim() ? '例如，保留原来的结局，让对白更自然。' : '例如，' + examples[format]}
+                />
+              </label>
               <div className="zf:grid zf:grid-cols-2 zf:gap-2">
                 <Field>
                   <FieldTitle>创作类型</FieldTitle>
@@ -450,15 +486,8 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
                 </div>
                 <StyleButton value={p.style} open={() => setStyleOpen(true)} />
               </Field>
-              <label>
-                {script.trim() ? '补充要求' : '创作想法'}（选填）
-                <Textarea
-                  rows={3}
-                  {...register('instruction')}
-                  placeholder={script.trim() ? '例如，保留原来的结局，让对白更自然。' : '例如，' + examples[format]}
-                />
-              </label>
             </FieldGroup>
+            {script.trim() && <small>生成、续写和润色会直接更新正文，原文可在「版本历史」恢复。</small>}
             <div className="zf:grid zf:grid-cols-2 zf:gap-2">
               <BurstButton
                 effect="impact"
@@ -469,12 +498,12 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
               >
                 {mode === 'write' ? '发送中…' : modes.write}
               </BurstButton>
-              {(['continue', 'polish'] as const).map((op) => (
+              {script.trim() && (['continue', 'polish'] as const).map((op) => (
                 <BurstButton
                   key={op}
                   effect={op === 'continue' ? 'energy' : 'glass'}
                   variant="outline"
-                  disabled={aiDisabled || !script.trim()}
+                  disabled={aiDisabled}
                   onClick={() => generate(op)}
                 >
                   {mode === op ? '发送中…' : modes[op]}
@@ -482,13 +511,23 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
               ))}
             </div>
           </form>
-          <section className="zf:grid zf:gap-3 zf:border-t zf:border-border zf:pt-5">
-            <h2><Badge variant="secondary">02</Badge>剧本拆解</h2>
-            <small>提取角色、场景和道具，按剧情拆成镜头。预览确认后追加到本集分镜。</small>
-            <BurstButton effect="clapper" disabled={aiDisabled || !script.trim()} onClick={() => generate('split')}>
-              {mode === 'split' ? '发送中…' : modes.split}
-            </BurstButton>
-          </section>
+          {(script.trim() || ep.drafts.some((item) => item.mode === 'split')) && (
+            <section className="zf:grid zf:gap-3 zf:border-t zf:border-border zf:pt-5">
+              <div className="zf-between">
+                <h2>剧本拆解</h2>
+                <ScriptHistory breakdowns disabled={historyDisabled} preview={previewRecord} />
+              </div>
+              <small>提取角色、场景和道具，按剧情拆成镜头。预览确认后追加到本集分镜。</small>
+              <BurstButton
+                effect="clapper"
+                variant="outline"
+                disabled={aiDisabled || !script.trim()}
+                onClick={() => generate('split')}
+              >
+                {mode === 'split' ? '发送中…' : modes.split}
+              </BurstButton>
+            </section>
+          )}
         </aside>
       </div>
       {portal && createPortal(
@@ -521,18 +560,12 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
           {preview.draft.script !== undefined ? (
             <>
               {version && <small>恢复前会保留当前正文，资产和分镜不受影响。</small>}
-              {draft && !draft.applied && (
-                <p>
-                  {ep.script ? '替换后可在版本历史里找回原文。' : '采用后写入本集正文。'}
-                  需要分镜时再点「提取资产与分镜」。
-                </p>
-              )}
               <p className="zf-wrap" tabIndex={0}>{preview.draft.script}</p>
             </>
           ) : (
             <>
               {alreadyAdded ? (
-                <p>这份草稿已追加到分镜。</p>
+                <p>这份拆解结果已追加到分镜。</p>
               ) : ep.shots.length > 0 && (
                 <p className="zf-warning">本集已有 {ep.shots.length} 个镜头。将追加 {breakdown?.length} 个镜头，请检查是否重复。</p>
               )}
@@ -560,6 +593,9 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
             </>
           )}
           <footer>
+            {!version && preview.draft.script !== undefined && ep.script.trim() && preview.draft.script !== ep.script && (
+              <small className="zf:basis-full">使用后将替换当前剧本，原文可在版本历史中恢复。</small>
+            )}
             {preview.id && (
               <Button
                 variant={deleting ? 'destructive' : 'danger-ghost'}
@@ -570,13 +606,13 @@ export function Script({ drafts, chat, ready, queueReview, reviewed }: {
                   if (await run({ op: 'discardDraft', id: preview.id! }, preview.at)) closePreview()
                 }}
               >
-                {deleting ? '确认删除' : version ? '删除版本' : '删除草稿'}
+                {deleting ? '确认删除' : breakdown ? '删除记录' : '删除版本'}
               </Button>
             )}
-            <Button variant="outline" onClick={closePreview}>{draft && !draft.applied ? '保留草稿' : '取消'}</Button>
+            <Button variant="outline" onClick={closePreview}>{breakdown ? '关闭' : '取消'}</Button>
             {!alreadyAdded && (
               <Button disabled={historyDisabled} onClick={() => applyPreview(preview)}>
-                {version ? '恢复此版本' : breakdown ? '复用同名资产并追加分镜' : ep.script ? '替换剧本' : '采用剧本'}
+                {version ? '恢复此版本' : breakdown ? '复用同名资产并追加分镜' : '使用此剧本'}
               </Button>
             )}
           </footer>

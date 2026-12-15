@@ -51,7 +51,7 @@ const asset = {
 const output = { schema: text, render: (_: unknown, value: string) => [{ type: 'text' as const, text: value }] }
 const draftOutput = {
   ...output,
-  // 仅传定位信息，工作台仍按最新项目版本读取草稿正文。
+  // 仅传定位信息，工作台按最新项目版本读取拆解结果。
   presentationMeta(_: unknown, value: string) {
     const { preview, workspace, project, episode, id } = JSON.parse(value)
     return preview ? { studioDraft: { workspace, project, episode, id } } : null
@@ -62,7 +62,7 @@ function sameTarget(target: Target & { workspace: string }, s: Snapshot) {
   return target.workspace === s.workspace && target.project === s.current?.project && target.episode === s.current.episode
 }
 
-// 同一轮可以查进度、读资料，但不能把写稿、采用、拆解和生成串成一批工具调用。
+// 同一轮可以查进度、读资料，但不能把写稿、拆解和生成串成一批工具调用。
 function checkStep(turn: Turn, name: string, args: Record<string, unknown>, s: Snapshot) {
   const inspecting = name === 'context' && args.request === undefined && args.mode === undefined && args.fullWorkflow !== true
   if (inspecting || name === 'models' || name === 'tasks') return
@@ -72,7 +72,7 @@ function checkStep(turn: Turn, name: string, args: Record<string, unknown>, s: S
   if (turn.request) {
     check(
       (name === 'text' || name === 'context') && args.request === turn.request && args.fullWorkflow !== true,
-      '请先按创作编号完成本次草稿，不要修改正文或继续其他步骤',
+      '请按创作编号用 video-text 保存本次结果，不要执行其他步骤',
     )
     return
   }
@@ -82,7 +82,7 @@ function checkStep(turn: Turn, name: string, args: Record<string, unknown>, s: S
       sameTarget(turn.full, s) && name !== 'project' && !otherEpisode,
       '一条龙仅限确认时的项目和分集，请停止并核对目标',
     )
-    check(args.request === undefined, '一条龙只采用本轮新建的草稿，请用 mode 获取新的创作编号')
+    check(args.request === undefined, '一条龙仅限本轮新建的创作任务，请用 mode 获取新的创作编号')
   }
   if (turn.stage === 'storyboard') {
     check(
@@ -151,8 +151,8 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
       question: '这集怎么做？',
       detail: episode + '\n仅限本轮、本集。生成图片和视频仍会逐批确认费用。',
       options: [
-        { label: step + '（推荐）', description: '先写剧本给你预览，等你说继续再做下一步。' },
-        { label: full, description: '直接采用新剧本，追加分镜，继续制作到成片。' },
+        { label: step + '（推荐）', description: '写好后直接更新剧本，原文可从版本历史恢复。等你说继续再做下一步。' },
+        { label: full, description: '直接更新剧本，追加分镜，继续制作到成片。' },
       ],
     })
     // 桌面端会去掉选项的推荐标记，只有明确选中一条龙才授权。
@@ -183,7 +183,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
         }
       }
       const task = request === undefined ? undefined : drafts.get(String(request), session, s.workspace)
-      // 只在首次读取本轮、本集的新剧本任务时询问。旧编号和切走的分集仍只保存草稿。
+      // 只在首次读取本轮、本集的新剧本任务时询问。
       const writing = turn.stage !== 'draft' && task?.source.mode === 'write' && task.phase === 'running' && sameTarget(task, s)
       if (!turn.full && (writing || fullWorkflow === true)) {
         check(at && s.project, '请先选择或新建视频项目')
@@ -256,7 +256,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
   )
   tool(
     'edit',
-    '编辑当前项目。episode 添加分集，renameEpisode 传分集 id 和新名称 name 改名，不切换分集。script 仅用于用户要求直接写入的现成文案，创作请用 video-text。asset/shot 传 values 新建或带 id 局部修改，shot.assets 使用资产 ID。duplicate 按 id 复制资产或分镜。move 的 index 从 0 起。version 采用历史文件，discard 删除版本。用户要求采用旧草稿时用 apply 传 id。script 和 apply 均需确认，原分镜保留。',
+    '编辑当前项目。episode 添加分集，renameEpisode 传分集 id 和新名称 name 改名，不切换分集。script 仅用于用户要求直接写入的现成文案，创作请用 video-text。asset/shot 传 values 新建或带 id 局部修改，shot.assets 使用资产 ID。duplicate 按 id 复制资产或分镜。move 的 index 从 0 起。version 采用历史文件，discard 删除版本。用户要求使用历史剧本或追加已有拆解结果时用 apply 传 id。script 和 apply 均需确认，原分镜保留。',
     {
       op: choices(
         'settings',
@@ -346,7 +346,7 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
   )
   tool(
     'text',
-    '保存主会话创作的草稿。request 沿用 video-context 返回的编号。生成或润色传完整 script，续写只传新增正文。拆解传 assets 和 shots，镜头的 assets 填资产名称。默认保存后立即停下等用户预览。已获本轮一条龙授权时工具会直接采用，请勿重复应用。',
+    '保存主会话创作结果。request 沿用 video-context 返回的编号。生成或润色传完整 script，续写只传新增正文，保存后直接更新剧本。拆解传 assets 和 shots，镜头的 assets 填资产名称。分步制作保存后停下，拆解等用户确认。一条龙按返回状态继续，不重复应用。',
     {
       request: text,
       script: text,
@@ -360,24 +360,30 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
       check(model, '请在主会话选择整数云模型')
       const request = String(args.request)
       const session = exec.agent.session.id
-      const { original, ...result } = drafts.save(request, session, snapshot.workspace, model, args as Draft)
+      exec.signal.throwIfAborted()
+      const { changed, split, ...result } = drafts.save(request, session, snapshot.workspace, model, args as Draft, at)
       studio.events.notify('state')
       turn.stage = 'done'
-      // 草稿始终写回原分集。授权后如果切了目标或改过正文，也留给用户手动核对。
       if (!at || result.project !== at.project || result.episode !== at.episode) {
-        return { ...result, status: '项目或分集已切换，请告知用户回原分集的「版本历史 → AI 草稿」预览，停止后续操作' }
+        const entry = split ? '拆解记录' : '版本历史'
+        return { ...result, status: '已切换项目或分集，结果保存在原分集的「' + entry + '」，请停止后续操作。' }
       }
-      if (!turn.full || !sameTarget(turn.full, snapshot) || lookup(snapshot.project!.episodes, at.episode).script !== original) {
-        return {
-          ...result,
-          preview: true,
-          workspace: snapshot.workspace,
-          status: turn.full
-            ? '创作期间正文已变化，已暂停一条龙制作，请用户核对草稿。'
-            : '草稿已保存，请告知用户预览，等待下一条指令。不要自动采用或继续制作。',
+      const full = turn.full && sameTarget(turn.full, snapshot)
+      if (split) {
+        if (!full || changed) {
+          return {
+            ...result,
+            preview: true,
+            workspace: snapshot.workspace,
+            status: (changed ? '创作期间正文已变化。' : '') + '请用户核对拆解结果，确认后再追加分镜。停止后续操作。',
+          }
         }
+        await studio.perform({ op: 'apply', id: result.id }, at, exec.signal, undefined, snapshot.workspace)
+      } else if (!result.applied) {
+        return { ...result, status: '正文或任务状态已变化，结果已存入「版本历史」，未覆盖正文。请停止后续操作。' }
+      } else if (!full) {
+        return { ...result, status: '已更新本集剧本，请告知用户结果，等下一条指令。' }
       }
-      await studio.perform({ op: 'apply', id: result.id }, at, exec.signal, undefined, snapshot.workspace)
       turn.request = undefined
       turn.stage = undefined
       return { ...result, applied: true, status: '已按本次一条龙授权采用，请核对项目后继续下一步，勿重复应用' }

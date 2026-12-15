@@ -18,7 +18,7 @@ import { Modal } from '@/components/common/modal'
 import { Choice } from '@/components/common/choice'
 import { DeleteDialog, ItemActions } from '@/components/common/item-actions'
 import { ProjectSettings } from './ProjectSettings.tsx'
-import { When } from '@/components/common/media'
+import { ResultFolder, When } from '@/components/common/media'
 import { StudioBrand } from '@/components/common/brand'
 import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -28,7 +28,6 @@ import {
   ArrowLeft,
   RefreshCw,
   ListChecks,
-  FolderOpen,
   CircleHelp,
   Headphones,
   Settings2,
@@ -36,8 +35,6 @@ import {
   Plus,
   Search,
   Film,
-  FileText,
-  LayoutGrid,
   Sun,
   Moon,
   Monitor,
@@ -52,9 +49,10 @@ import { Script, type ScriptDraft, type StudioChat } from './Script.tsx'
 import { Help } from './Help.tsx'
 import { StorageSettings } from './StorageSettings.tsx'
 import { EpisodePicker } from './EpisodePicker.tsx'
+import { FilmPage } from './FilmPage.tsx'
+import { Workflow } from './Workflow.tsx'
 import { Assets, Shots } from './Storyboard.tsx'
 
-const tabs = { 剧本: FileText, 资产库: LayoutGrid, 分镜: Film } as const
 const themeKey = 'zhengshuyun.studio.theme'
 type Theme = 'auto' | 'light' | 'dark'
 
@@ -69,7 +67,6 @@ function readTheme(): Theme {
 }
 
 const noModels: Catalog = { image: [], edit: [], video: [] }
-const pages = Object.keys(tabs) as (keyof typeof tabs)[]
 export function App({
   navigation,
   chat,
@@ -270,7 +267,7 @@ export function App({
   }
   const p = s?.project
   const ep = p?.episodes.find((e) => e.id === s?.current?.episode)
-  // 工作台提交回执和主会话工具结果共用一个编号，切页或重复送达都只预览一次。
+  // 工作台和主会话共用拆解编号，切页或重复送达都只预览一次。
   const [reviews, setReviews] = useState<DraftReview[]>([])
   const seen = useRef(new Set<string>())
   const queueReview = useCallback((review: DraftReview) => {
@@ -287,7 +284,7 @@ export function App({
   const ready = visible && !modalCount && !busy && p && ep
     ? reviews.find((r) =>
         r.workspace === s.workspace && r.project === p.id && r.episode === ep.id &&
-        ep.drafts.some((d) => d.id === r.id && !d.applied),
+        ep.drafts.some((d) => d.id === r.id && d.mode === 'split' && !d.applied),
       )
     : undefined
   useEffect(() => {
@@ -341,29 +338,17 @@ export function App({
             ) : (
               <StudioBrand />
             )}
-            {p && (
-              <nav aria-label="项目页面">
-                {pages.map((name) => {
-                  const PageIcon = tabs[name]
-                  return (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      key={name}
-                      aria-current={page === name ? 'page' : undefined}
-                      onClick={() => tab(name)}
-                    >
-                      <PageIcon data-icon="inline-start" />
-                      {name}
-                    </Button>
-                  )
-                })}
-              </nav>
-            )}
             <div className="zf-row">
-              <Button variant="ghost" size="sm" onClick={tasks}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="zf-tasks"
+                aria-label={running ? `任务，${running} 个处理中` : '任务'}
+                onClick={tasks}
+              >
                 <ListChecks data-icon="inline-start" />
-                任务{running > 0 && <Badge variant="secondary">{running}</Badge>}
+                <span className="zf-tasks-label">任务</span>
+                {running > 0 && <Badge variant="secondary">{running}</Badge>}
               </Button>
               <Button variant="ghost" size={p ? 'icon-sm' : 'sm'} title="使用指南" onClick={() => show('help')}>
                 <CircleHelp data-icon="inline-start" />
@@ -393,6 +378,7 @@ export function App({
               </Button>
             </div>
           </header>
+          {p && ep && <Workflow page={page} />}
           {error && (
             <div role="alert" className="zf-alert">
               <span>{error}</span>
@@ -401,7 +387,7 @@ export function App({
               </Button>
             </div>
           )}
-          <div className="zf-main" key={s.workspace + (ep ? p!.id + ep.id : 'home')}>
+          <div className="zf-main" key={s.workspace + (ep ? p!.id + ep.id + page : 'home')}>
             {recovered !== undefined && (
               <section className="zf:mb-5 zf:grid zf:gap-2">
                 <div className="zf-between">
@@ -428,7 +414,11 @@ export function App({
               />
             ) : page === '资产库' ? (
               <Assets key={assetFilter ? 'missing' : 'all'} missingIds={assetFilter?.ids} />
-            ) : <Shots />}
+            ) : page === '成片' ? (
+              <FilmPage />
+            ) : (
+              <Shots kind={page === '视频' ? 'video' : 'image'} />
+            )}
           </div>
           {modal === 'settings' && (
             <Settings theme={theme} changeTheme={changeTheme} key={p?.id} close={() => show(undefined)} />
@@ -522,6 +512,7 @@ function Home() {
     return (
       <div className="zf-first">
         <h1>新建项目</h1>
+        <p>先选好画幅，接下来可以从一句想法或一份剧本开始。</p>
         <NewProject />
       </div>
     )
@@ -821,50 +812,6 @@ const states = {
   review: '待核对',
 }
 type Job = Snapshot['jobs'][number]
-
-function ResultFolder({ job, close }: { job: Job; close?: () => void }) {
-  const { snapshot, send } = useWork()
-  const Actions = close ? 'footer' : 'div'
-  const [opening, setOpening] = useState(false)
-  const [error, setError] = useState('')
-  const path = [snapshot.root, job.project, job.result].join('/').replaceAll('/', snapshot.root.includes('\\') ? '\\' : '/')
-  async function open() {
-    setOpening(true)
-    setError('')
-    try {
-      await send('/storage', { action: 'openResult', project: job.project, task: job.id })
-      close?.()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setOpening(false)
-    }
-  }
-  return (
-    <>
-      {error && (
-        <div role="alert">
-          <p className="zf-fail">{error}</p>
-          <small className="zf-wrap">{path}</small>
-        </div>
-      )}
-      <Actions className="zf-row">
-        {close && <Button variant="outline" onClick={close}>关闭</Button>}
-        <Button
-          variant={close ? 'default' : 'outline'}
-          size={close ? 'default' : 'sm'}
-          title={path}
-          aria-label="打开文件夹"
-          disabled={opening}
-          onClick={open}
-        >
-          <FolderOpen data-icon="inline-start" />
-          打开文件夹
-        </Button>
-      </Actions>
-    </>
-  )
-}
 
 function ExportStatus({ id, close }: { id: string; close: () => void }) {
   const { snapshot, tasks } = useWork()

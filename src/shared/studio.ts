@@ -34,6 +34,10 @@ export function assetCategories(assets: Asset[]) {
   return [...new Set([...defaultCategories, ...assets.map((asset) => asset.kind)])]
 }
 export type Shot = ShotFields & { id: string; image: Reel; video: Reel }
+export function missingShotAssets(assets: Asset[], shots: Shot[]) {
+  const linked = new Set(shots.flatMap((shot) => shot.assets))
+  return assets.filter((asset) => linked.has(asset.id) && !asset.image.selected)
+}
 export type TextVersion = { id: string; mode: TextMode; model: string; created: number; applied?: boolean }
 export type ScriptVersion = {
   number: number
@@ -142,6 +146,12 @@ export type Command =
 
 export const api = '/api/zhengshuyun/studio'
 export const active = (job: Task) => ['queued', 'running', 'paused', 'review'].includes(job.state)
+export function pendingMediaIds(tasks: Task[], kind: Media) {
+  return new Set(tasks.filter((task) => task.kind === kind && active(task)).map((task) => task.item))
+}
+export function assetsToFill(assets: Asset[], pending: Set<string>) {
+  return assets.filter((asset) => !asset.image.selected && !pending.has(asset.id))
+}
 export const mediaUrl = (workspace: string, project: string, file: string) =>
   api + '/media?' + new URLSearchParams({ workspace, project, file })
 export function place(p: Project, episode: string): Location {

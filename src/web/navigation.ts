@@ -6,7 +6,8 @@
 import type { Snapshot, Target } from '../shared/studio.ts'
 import { call } from './work'
 
-export type Page = '剧本' | '资产库' | '分镜'
+const episodePaths = { 剧本: 'script', 分镜: 'storyboard', 视频: 'video', 成片: 'film' } as const
+export type Page = keyof typeof episodePaths | '资产库'
 export type Route = { page: Page; project?: string; episode?: string }
 export type Navigation = ReturnType<typeof createNavigation>
 const home: Route = { page: '剧本' }
@@ -15,7 +16,7 @@ function pathOf(route: Route) {
   if (!route.project) return '/'
   const base = '/projects/' + route.project
   if (route.page === '资产库') return base + '/assets'
-  return base + '/episodes/' + route.episode + (route.page === '分镜' ? '/storyboard' : '/script')
+  return base + '/episodes/' + route.episode + '/' + episodePaths[route.page]
 }
 
 function readRoute(browser: Window): Route {
@@ -25,9 +26,10 @@ function readRoute(browser: Window): Route {
     // 资产库由整个项目共享，分集只随当前历史记录保留。
     return { project: assets[1], page: '资产库', episode: browser.history.state?.studioEpisode }
   }
-  const match = /^\/projects\/([^/]+)\/episodes\/([^/]+)\/(script|storyboard)$/.exec(path)
+  const match = /^\/projects\/([^/]+)\/episodes\/([^/]+)\/([^/]+)$/.exec(path)
   if (!match) return home
-  return { project: match[1], episode: match[2], page: match[3] === 'script' ? '剧本' : '分镜' }
+  const page = (Object.keys(episodePaths) as (keyof typeof episodePaths)[]).find((key) => episodePaths[key] === match[3])
+  return page ? { project: match[1], episode: match[2], page } : home
 }
 
 // 仅在浏览器直接打开链接或前进、后退时恢复目标。日常同步以工作台和 Agent 的当前选择为准。

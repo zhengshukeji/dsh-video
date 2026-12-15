@@ -10,11 +10,11 @@ import { Button } from '@/components/ui/button'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { FieldGroup } from '@/components/ui/field'
+import { Field, FieldGroup, FieldTitle } from '@/components/ui/field'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { TextField, modelFields, duration } from '@/components/common/form'
-import { Slider } from '@/components/ui/slider'
-import type { Asset, Media, Shot } from '../shared/studio.ts'
-import { active, mediaUrl } from '../shared/studio.ts'
+import type { Asset, Media, Settings, Shot } from '../shared/studio.ts'
+import { active, assetsToFill, missingShotAssets, pendingMediaIds, ratios } from '../shared/studio.ts'
 import { useWork } from '@/work'
 import { Modal } from '@/components/common/modal'
 import { Choice, ModelSelect } from '@/components/common/choice'
@@ -23,7 +23,7 @@ import { FileView, Upload, VersionInfo } from '@/components/common/media'
 const modelLabels = { video: '视频模型', edit: '参考图编辑模型', image: '文生图模型' }
 type Entry = Asset | Shot
 export type Preview = { kind: Media; id: string }
-export type Batch = { kind: Media; ids: string[]; skipped?: number }
+export type Batch = { kind: Media; ids: string[]; skipped?: number; fillMissing?: boolean }
 export function versions(item: Entry, kind: Media) {
   return kind === 'video' && 'video' in item ? item.video : item.image
 }
@@ -164,21 +164,25 @@ export function History({ input, close }: { input: Preview; close: () => void })
   )
 }
 
-const outputSizes = {
-  image: [
-    ['16:9', '1536x864'],
-    ['9:16', '864x1536'],
-    ['1:1', '1024x1024'],
-    ['3:2', '1536x1024'],
-    ['2:3', '1024x1536'],
-  ],
-  video: [
-    ['16:9', '1280x720'],
-    ['9:16', '720x1280'],
-    ['16:9', '1920x1080'],
-    ['9:16', '1080x1920'],
-    ['1:1', '720x720'],
-  ],
+const imageSizes = [
+  ['16:9', '1536x864'],
+  ['9:16', '864x1536'],
+  ['1:1', '1024x1024'],
+  ['3:2', '1536x1024'],
+  ['2:3', '1024x1536'],
+]
+const videoSizes = [
+  { resolution: '480P', '16:9': '854x480', '9:16': '480x854', '1:1': '480x480' },
+  { resolution: '720P', '16:9': '1280x720', '9:16': '720x1280', '1:1': '720x720' },
+  { resolution: '1080P', '16:9': '1920x1080', '9:16': '1080x1920', '1:1': '1080x1080' },
+]
+const ratioLabels = { '16:9': '横屏', '9:16': '竖屏', '1:1': '方形' }
+const sizePattern = /^[1-9]\d{1,4}x[1-9]\d{1,4}$/
+
+function outputSize(size: string, ratio: Settings['ratio'], customSize: string) {
+  if (size === 'default') return undefined
+  if (size === 'custom') return customSize.trim().replace(/\s*[xX×]\s*/, 'x')
+  return videoSizes.find((preset) => preset.resolution === size)?.[ratio] ?? size
 }
 
 const generationSchema = z
@@ -187,22 +191,23 @@ const generationSchema = z
     models: modelFields,
     seconds: z.union([z.literal(''), z.string().transform(Number).pipe(duration)]),
     size: z.string(),
-    customSize: z.string().trim().transform((s) => s.replace(/\s*[xX×]\s*/, 'x')),
+    ratio: z.enum(ratios),
+    customSize: z.string(),
     quality: z.enum(['', 'high', 'medium', 'low']),
   })
-  .refine(({ size, customSize }) => size !== 'custom' || /^[1-9]\d{1,4}x[1-9]\d{1,4}$/.test(customSize), {
+  .transform((values) => ({ ...values, size: outputSize(values.size, values.ratio, values.customSize) }))
+  .refine(({ size }) => size === undefined || sizePattern.test(size), {
     path: ['customSize'],
     message: '请输入宽 × 高，例如 1280 × 720',
   })
 
-export function Generator({ batch, close, editShot, selectMissingFrames }: {
+export function Generator({ batch, close, editShot }: {
   batch: Batch
   close: () => void
   editShot: (shot: Shot) => void
-  selectMissingFrames?: (ids: string[]) => void
 }) {
-  const { at, p, ep, models, run, modelError, busy, tasks, snapshot, tab } = useWork()
-  const { kind, ids, skipped = 0 } = batch
+  const { at, p, ep, models, run, modelError, busy, tasks, snapshot } = useWork()
+  const { kind, skipped = 0, fillMissing } = batch
   const {
     control,
     register,
@@ -210,15 +215,29 @@ export function Generator({ batch, close, editShot, selectMissingFrames }: {
     formState: { errors, isSubmitting },
   } = useForm<z.input<typeof generationSchema>, unknown, z.output<typeof generationSchema>>({
     resolver: zodResolver(generationSchema),
-    defaultValues: { reference: 'auto', models: p.models, seconds: '', size: 'default', customSize: '', quality: '' },
+    defaultValues: {
+      reference: 'auto', models: p.models, seconds: '', size: 'default', ratio: p.ratio, customSize: '', quality: '',
+    },
   })
-  const [auto, selected, seconds, size] = useWatch({
+  const [auto, selected, seconds, size, ratio, customSize] = useWatch({
     control,
-    name: ['reference', 'models', 'seconds', 'size'],
+    name: ['reference', 'models', 'seconds', 'size', 'ratio', 'customSize'],
   })
-  const targets = [...p.assets, ...ep.shots].filter((item) => ids.includes(item.id))
-  const shots = ep.shots.filter((s) => ids.includes(s.id))
+  const pending = pendingMediaIds(p.tasks, kind)
+  const scope = new Set(batch.ids)
   const video = kind === 'video'
+  const assets = p.assets.filter((asset) => scope.has(asset.id))
+  // 引导操作只补缺失内容，确认期间已完成或已提交的目标不再重复生成。
+  const videoTasks = fillMissing && !video ? pendingMediaIds(p.tasks, 'video') : undefined
+  const shots = ep.shots.filter((shot) => {
+    if (!scope.has(shot.id)) return false
+    if (!fillMissing) return true
+    if (pending.has(shot.id) || shot.video.selected) return false
+    return video || (!shot.image.selected && !videoTasks?.has(shot.id))
+  })
+  const targets = [...(fillMissing ? assetsToFill(assets, pending) : assets), ...shots]
+  const ids = fillMissing ? targets.map((item) => item.id) : batch.ids
+  const pixels = video && outputSize(size, ratio, customSize)
   const multiple = targets.length > 1
   const hasVersions = targets.some((item) => versions(item, kind).versions.length > 0)
   const hasFrames = shots.some((s) => s.image.selected)
@@ -233,8 +252,15 @@ export function Generator({ batch, close, editShot, selectMissingFrames }: {
   const modes = (['image', 'edit', 'video'] as const).filter((m) => ({ image, edit, video })[m])
   const get = (key: (typeof modes)[number]) => selected[key] || models[key][0] || ''
   const valid = modes.every((m) => models[m].includes(get(m)))
-  const title = video ? '生成视频' : shots.length ? '生成分镜图' : '生成图片'
-  const pending = new Set(p.tasks.filter((t) => t.kind === kind && active(t)).map((t) => t.item))
+  const title = video ? '生成视频' : !assets.length ? '生成分镜图' : fillMissing ? '一键补图' : '生成图片'
+  if (fillMissing && !ids.length) {
+    return (
+      <Modal title={title} close={close}>
+        <p>本次所选内容已生成或已有任务，无需重复提交。</p>
+        <footer><Button onClick={close}>关闭</Button></footer>
+      </Modal>
+    )
+  }
   const conflicts = targets.filter((item) => pending.has(item.id))
   if (conflicts.length) {
     const names = conflicts.map((item) => 'name' in item ? item.name : '镜头 ' + (ep.shots.indexOf(item) + 1))
@@ -257,7 +283,7 @@ export function Generator({ batch, close, editShot, selectMissingFrames }: {
       <Modal title={title} close={close}>
         <p>
           镜头 {missing.map((s) => ep.shots.indexOf(s) + 1).join('、')} 缺少画面描述。
-          请先填写镜头描述或{video ? '视频' : '分镜图'}提示词。
+          {video ? '请先填写视频提示词。' : '请先填写镜头描述或分镜图提示词。'}
         </p>
         <footer>
           <Button variant="outline" onClick={close}>取消</Button>
@@ -266,10 +292,7 @@ export function Generator({ batch, close, editShot, selectMissingFrames }: {
       </Modal>
     )
   }
-  const linked = new Set(shots.flatMap((s) => s.assets))
-  const missingRefs = video
-    ? shots.filter((s) => !s.image.selected)
-    : p.assets.filter((a) => linked.has(a.id) && !a.image.selected)
+  const missingRefs = video ? shots.filter((s) => !s.image.selected) : missingShotAssets(p.assets, shots)
   const names = missingRefs.slice(0, 4).map((item) =>
     'name' in item ? item.name : '镜头 ' + String(ep.shots.indexOf(item) + 1).padStart(2, '0'),
   )
@@ -285,20 +308,6 @@ export function Generator({ batch, close, editShot, selectMissingFrames }: {
             <div className="zf:truncate" title={names.join('、')}>
               {names.join('、')}{missingRefs.length > names.length && ' 等'}
             </div>
-            <Button
-              variant="link"
-              size="auto"
-              className="zf:mt-1 zf:text-[13px]"
-              disabled={busy || isSubmitting}
-              onClick={() => {
-                const missingIds = missingRefs.map((item) => item.id)
-                close()
-                if (video) selectMissingFrames?.(missingIds)
-                else tab('资产库', missingIds)
-              }}
-            >
-              {video ? '选中缺图镜头' : '前往资产库'}
-            </Button>
           </div>
         </div>
       )}
@@ -315,7 +324,7 @@ export function Generator({ batch, close, editShot, selectMissingFrames }: {
                 editModel: get('edit'),
                 reference: values.reference === 'auto' ? undefined : values.reference === 'yes',
                 seconds: values.seconds === '' ? undefined : values.seconds,
-                size: values.size === 'default' ? undefined : values.size === 'custom' ? values.customSize : values.size,
+                size: values.size,
                 quality: values.quality,
               },
             },
@@ -324,6 +333,9 @@ export function Generator({ batch, close, editShot, selectMissingFrames }: {
           if (ok) close()
         })}
       >
+        {fillMissing && (
+          <small>本次只为 {targets.length} 个{shots.length ? '镜头' : '资产'}生成{video ? '视频' : '图片'}，跳过已完成和任务中的项目。</small>
+        )}
         {skipped > 0 && <small>{skipped} 个镜头的{video ? '视频' : '分镜图'}任务尚未完成，本次已跳过。</small>}
         <FieldGroup className="zf:gap-4">
           {(hasAssets || hasFrames) && (
@@ -378,28 +390,77 @@ export function Generator({ batch, close, editShot, selectMissingFrames }: {
               placeholder={multiple ? '留空沿用各镜头时长' : '沿用镜头时长'}
             />
           )}
-          <label>
-            输出尺寸
-            <Controller
-              name="size"
-              control={control}
-              render={({ field }) => (
-                <Choice
-                  label="输出尺寸"
-                  value={field.value}
-                  onValueChange={field.onChange}
-                  options={[
-                    { value: 'default', label: '模型默认' },
-                    ...outputSizes[kind].map(([ratio, value]) => ({
-                      value,
-                      label: ratio + '　' + value.replace('x', ' × ') + (ratio === p.ratio ? '（项目画幅）' : ''),
-                    })),
-                    { value: 'custom', label: '自定义尺寸' },
-                  ]}
-                />
-              )}
-            />
-          </label>
+          {video ? (
+            <Field>
+              <FieldTitle>分辨率</FieldTitle>
+              <Controller
+                name="size"
+                control={control}
+                render={({ field }) => (
+                  <ToggleGroup
+                    type="single"
+                    aria-label="分辨率"
+                    className="zf:w-full zf:flex-wrap"
+                    value={field.value}
+                    onValueChange={(value) => value && field.onChange(value)}
+                  >
+                    <ToggleGroupItem value="default">模型默认</ToggleGroupItem>
+                    {videoSizes.map(({ resolution }) => (
+                      <ToggleGroupItem key={resolution} value={resolution}>{resolution}</ToggleGroupItem>
+                    ))}
+                    <ToggleGroupItem value="custom">自定义</ToggleGroupItem>
+                  </ToggleGroup>
+                )}
+              />
+            </Field>
+          ) : (
+            <label>
+              输出尺寸
+              <Controller
+                name="size"
+                control={control}
+                render={({ field }) => (
+                  <Choice
+                    label="输出尺寸"
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    options={[
+                      { value: 'default', label: '模型默认' },
+                      ...imageSizes.map(([ratio, value]) => ({
+                        value,
+                        label: ratio + '　' + value.replace('x', ' × ') + (ratio === p.ratio ? '（项目画幅）' : ''),
+                      })),
+                      { value: 'custom', label: '自定义尺寸' },
+                    ]}
+                  />
+                )}
+              />
+            </label>
+          )}
+          {video && size !== 'default' && size !== 'custom' && (
+            <Field>
+              <FieldTitle>画幅</FieldTitle>
+              <Controller
+                name="ratio"
+                control={control}
+                render={({ field }) => (
+                  <ToggleGroup
+                    type="single"
+                    aria-label="画幅"
+                    className="zf:w-full zf:flex-wrap"
+                    value={field.value}
+                    onValueChange={(value) => value && field.onChange(value)}
+                  >
+                    {ratios.map((r) => (
+                      <ToggleGroupItem key={r} value={r}>
+                        {ratioLabels[r]} {r}
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
+                )}
+              />
+            </Field>
+          )}
           {size === 'custom' && (
             <TextField
               label="宽 × 高（像素）"
@@ -407,6 +468,9 @@ export function Generator({ batch, close, editShot, selectMissingFrames }: {
               error={errors.customSize?.message}
               placeholder={video ? '例如 1280 × 720' : '例如 1024 × 1024'}
             />
+          )}
+          {pixels && sizePattern.test(pixels) && (
+            <small aria-live="polite">输出尺寸 {pixels.replace('x', ' × ')} 像素</small>
           )}
           {!video && (
             <label>
@@ -444,102 +508,7 @@ export function Generator({ batch, close, editShot, selectMissingFrames }: {
         )}
         <footer>
           <Button type="submit" disabled={busy || isSubmitting || !valid || targets.length !== ids.length}>
-            {multiple || skipped > 0 ? `生成 ${targets.length} ${video ? '条视频' : '张图片'}` : title}
-          </Button>
-        </footer>
-      </form>
-    </Modal>
-  )
-}
-const volume = z.number().min(0).max(100)
-const renderSchema = z.object({ music: z.string(), original: volume, background: volume })
-
-export function Render({ close, selectMissing }: { close: () => void; selectMissing: (ids: string[]) => void }) {
-  const { p, ep, run, tasks, busy, snapshot } = useWork()
-  const {
-    control,
-    handleSubmit,
-    setValue,
-    formState: { isSubmitting },
-  } = useForm({
-    resolver: zodResolver(renderSchema),
-    defaultValues: { music: '', original: 100, background: 20 },
-  })
-  const music = useWatch({ control, name: 'music' })
-  const missing = ep.shots.filter((s) => !s.video.selected)
-  if (missing.length) {
-    return (
-      <Modal title="一键成片" close={close}>
-        <p>镜头 {missing.map((s) => ep.shots.indexOf(s) + 1).join('、')} 还没有视频。导入或生成视频后即可合成。</p>
-        <footer>
-          <Button variant="outline" onClick={close}>取消</Button>
-          <Button onClick={() => selectMissing(missing.map((s) => s.id))}>选中缺视频的镜头</Button>
-        </footer>
-      </Modal>
-    )
-  }
-  return (
-    <Modal title="一键成片" close={close}>
-      <form
-        noValidate
-        onSubmit={handleSubmit(async (values) => {
-          if (await run({ op: 'publish', input: { kind: 'render', ...values } })) {
-            close()
-            tasks()
-          }
-        })}
-      >
-        <p>
-          {ep.shots.length} 个镜头　·　{p.ratio}　·　MP4
-        </p>
-        <FieldGroup className="zf:gap-4">
-          <label>
-            背景音乐
-            <Controller
-              name="music"
-              control={control}
-              render={({ field }) => (
-                <Choice
-                  label="背景音乐"
-                  value={field.value}
-                  onValueChange={field.onChange}
-                  placeholder="不添加"
-                  clearable
-                  options={p.music.map((m) => ({ value: m.file, label: m.name }))}
-                />
-              )}
-            />
-          </label>
-          <div className="zf-row">
-            <Upload kind="audio" title="导入音乐" done={(file) => setValue('music', file)} />
-            {music && <audio controls src={mediaUrl(snapshot.workspace, p.id, music)} />}
-          </div>
-          {(['original', 'background'] as const).map((name) => {
-            if (name === 'background' && !music) return null
-            const label = name === 'original' ? '原声音量' : '背景音量'
-            return (
-              <Controller
-                key={name}
-                name={name}
-                control={control}
-                render={({ field }) => (
-                  <label>
-                    {label} {field.value}%
-                    <Slider
-                      aria-label={label}
-                      value={[field.value]}
-                      onValueChange={([level]) => field.onChange(level)}
-                    />
-                  </label>
-                )}
-              />
-            )
-          })}
-        </FieldGroup>
-        <small>按分镜顺序和视频实际时长合成，背景音乐会自动循环或截短。</small>
-        <footer>
-          <Button type="submit" disabled={busy || isSubmitting || !ep.shots.length}>
-            导出 MP4
+            {fillMissing || multiple || skipped > 0 ? `生成 ${targets.length} ${video ? '条视频' : '张图片'}` : title}
           </Button>
         </footer>
       </form>

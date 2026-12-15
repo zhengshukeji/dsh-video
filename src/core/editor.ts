@@ -128,11 +128,11 @@ export function mutate(
       if (draft.script !== undefined) {
         check(draft.script.trim(), '剧本不能为空')
         const source = generated?.mode ?? (record ? 'restore' : 'import')
-        check(source !== 'split', '拆解草稿格式错误')
+        check(source !== 'split', '拆解结果格式错误')
         writeScript(p, ep, draft.script, source)
       } else {
         check(!generated?.applied, '这份拆解已追加到分镜，请勿重复应用')
-        check(draft.shots?.length || draft.assets?.length, '草稿内容为空')
+        check(draft.shots?.length || draft.assets?.length, '拆解结果为空')
         applyBreakdown(p, ep, draft)
       }
       if (generated) generated.applied = true

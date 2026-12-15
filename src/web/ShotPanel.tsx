@@ -6,7 +6,6 @@
 import type { ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, History, ImageIcon, ImagePlus, ListChecks, Video } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { FileView, Upload } from '@/components/common/media'
 import { panel } from '@/components/common/layout'
 import { cn } from '@/lib/utils'
@@ -17,12 +16,11 @@ import { useMedia, type MediaActions } from './Generation.tsx'
 type Props = MediaActions & {
   index: number
   kind: Media
-  setKind: (kind: Media) => void
   focusShot: (id: string) => void
   actions: ReactNode
 }
 
-export function ShotPanel({ index, kind, setKind, focusShot, actions, ...media }: Props) {
+export function ShotPanel({ index, kind, focusShot, actions, ...media }: Props) {
   const { ep } = useWork()
   const shot = ep.shots[index]
   const { title, action, task, reel, version, openVersions, onGenerate } = useMedia(shot, kind, media)
@@ -52,18 +50,6 @@ export function ShotPanel({ index, kind, setKind, focusShot, actions, ...media }
           {actions}
         </div>
       </div>
-      <ToggleGroup
-        type="single"
-        className="zf:w-full"
-        aria-label="预览类型"
-        value={kind}
-        onValueChange={(value) => {
-          if (value === 'image' || value === 'video') setKind(value)
-        }}
-      >
-        <ToggleGroupItem value="image"><ImageIcon aria-hidden />分镜图</ToggleGroupItem>
-        <ToggleGroupItem value="video"><Video aria-hidden />视频</ToggleGroupItem>
-      </ToggleGroup>
       <div className="zf-shot-preview">
         {!reel.selected ? (
           <div className="zf:flex zf:flex-col zf:items-center zf:gap-3 zf:text-muted-foreground zf:text-[13px]">

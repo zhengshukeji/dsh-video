@@ -4,10 +4,10 @@
  */
 
 import { useRef, useState } from 'react'
-import { ImageIcon, Upload as UploadIcon, Video } from 'lucide-react'
+import { FolderOpen, ImageIcon, Upload as UploadIcon, Video } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useWork } from '@/work'
-import { mediaUrl, type Media, type Version } from '../../../shared/studio.ts'
+import { mediaUrl, type Media, type Snapshot, type Version } from '../../../shared/studio.ts'
 
 export function Upload({
   id,
@@ -119,6 +119,50 @@ export function VersionInfo({ value }: { value: Version }) {
         {value.model} · <When time={value.created} />
       </small>
       <p className="zf-wrap">{value.prompt}</p>
+    </>
+  )
+}
+
+export function ResultFolder({ job, close }: { job: Snapshot['jobs'][number]; close?: () => void }) {
+  const { snapshot, send } = useWork()
+  const Actions = close ? 'footer' : 'div'
+  const [opening, setOpening] = useState(false)
+  const [error, setError] = useState('')
+  const path = [snapshot.root, job.project, job.result].join('/').replaceAll('/', snapshot.root.includes('\\') ? '\\' : '/')
+  async function open() {
+    setOpening(true)
+    setError('')
+    try {
+      await send('/storage', { action: 'openResult', project: job.project, task: job.id })
+      close?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setOpening(false)
+    }
+  }
+  return (
+    <>
+      {error && (
+        <div role="alert">
+          <p className="zf-fail">{error}</p>
+          <small className="zf-wrap">{path}</small>
+        </div>
+      )}
+      <Actions className="zf-row">
+        {close && <Button variant="outline" onClick={close}>关闭</Button>}
+        <Button
+          variant={close ? 'default' : 'outline'}
+          size={close ? 'default' : 'sm'}
+          title={path}
+          aria-label="打开文件夹"
+          disabled={opening}
+          onClick={open}
+        >
+          <FolderOpen data-icon="inline-start" />
+          打开文件夹
+        </Button>
+      </Actions>
     </>
   )
 }

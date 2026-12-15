@@ -295,23 +295,94 @@
     font-size: 13px;
     line-height: 1.6;
   }
-  & .zf-top nav {
-    align-self: stretch;
-    gap: 4px;
+  & .zf-top:has(+ .zf-workflow) {
+    background: var(--surface);
+    min-height: 46px;
+    padding-block: 7px 0;
+    border-bottom: none;
   }
-  & .zf-top nav button {
-    padding-inline: 14px;
-    position: relative;
+  & .zf-workflow {
+    --tab-offset: 0%;
+    --tab-radius: 999px;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    isolation: isolate;
+    flex: none;
+    padding-block: 10px 16px;
+    background: var(--surface);
+    border-bottom: var(--hairline) solid var(--line);
+
+    /* 滑块留在工作台外层，切换页面时保持动画连续。 */
+    &::before,
+    &::after {
+      content: '';
+      pointer-events: none;
+      border-radius: var(--tab-radius);
+    }
+    &::before {
+      grid-area: 1 / 1 / 2 / -1;
+      margin: -4px;
+      background: linear-gradient(165deg, var(--selected), var(--hover));
+      box-shadow: inset 0 0 0 var(--hairline) var(--hover);
+    }
+    &::after {
+      grid-area: 1 / 1;
+      z-index: 1;
+      background: linear-gradient(
+        to bottom,
+        light-dark(var(--surface), color-mix(in srgb, var(--text) 22%, transparent)),
+        light-dark(color-mix(in srgb, var(--surface) 78%, transparent), color-mix(in srgb, var(--text) 12%, transparent))
+      );
+      backdrop-filter: blur(16px) saturate(150%);
+      box-shadow:
+        inset 0 1px 0 light-dark(var(--surface), var(--control-line)),
+        0 0 0 var(--hairline) var(--hover),
+        0 1px 3px var(--line),
+        0 3px 9px var(--hover);
+      transform: translateX(var(--tab-offset));
+    }
+    &:has(button:nth-child(2)[aria-current]) { --tab-offset: 100%; }
+    &:has(button:nth-child(3)[aria-current]) { --tab-offset: 200%; }
+    &:has(button:nth-child(4)[aria-current]) { --tab-offset: 300%; }
+    &:has(button:nth-child(5)[aria-current]) { --tab-offset: 400%; }
+    & nav {
+      grid-area: 1 / 1 / 2 / -1;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: inherit;
+      gap: 0;
+    }
+    & button {
+      width: 100%;
+      height: 36px;
+      gap: 6px;
+      border-radius: var(--tab-radius);
+      color: var(--muted);
+      background: transparent;
+      font-variant-numeric: tabular-nums;
+      transition: color 160ms ease, background-color 160ms ease;
+      &:hover,
+      &[aria-current] {
+        color: var(--text);
+      }
+      &:hover:not([aria-current]) {
+        background: var(--hover);
+      }
+      &[aria-current] {
+        font-weight: 600;
+      }
+      &:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: -2px;
+      }
+    }
   }
-  & .zf-top nav button[aria-current='page'] {
-    color: var(--zf-brand);
+  & .zf-page-actions {
+    margin-left: auto;
+    justify-content: flex-end;
   }
-  & .zf-top nav button[aria-current='page']::after {
-    content: '';
-    position: absolute;
-    inset: auto 10px -12px;
-    height: 2px;
-    background: currentColor;
+  & .zf-workflow ~ .zf-main {
+    padding-top: 22px;
   }
   & .zf-main {
     flex: 1;
@@ -320,7 +391,7 @@
     padding-block: 30px 56px;
     scrollbar-color: var(--control-line) transparent;
   }
-  & :is(.zf-alert, .zf-main) {
+  & :is(.zf-alert, .zf-main, .zf-workflow, .zf-top:has(+ .zf-workflow)) {
     padding-inline: max(clamp(18px, 3.8%, 56px), (100% - var(--content-max)) / 2);
   }
   & .zf-main > * {
@@ -338,8 +409,10 @@
     padding-block: 4vh;
   }
   & .zf-first h1 {
-    margin-bottom: 26px;
     font-size: 25px;
+  }
+  & .zf-first > p {
+    margin: 8px 0 24px;
   }
   & .zf-style-presets [data-slot='toggle-group-item'] {
     flex-direction: column;
@@ -506,6 +579,62 @@
     padding: 6px;
     cursor: pointer;
   }
+  & .zf-movie-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(278px, 26cqw, 336px);
+    align-items: start;
+    gap: 22px;
+  }
+  & .zf-movie-screen {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    place-items: center;
+    width: 100%;
+    height: clamp(350px, 44cqw, 65dvh);
+    border-radius: calc(var(--radius-panel) + 3px);
+    overflow: hidden;
+    background: var(--preview);
+    & video {
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      object-fit: contain;
+    }
+    & > div {
+      display: grid;
+      justify-items: center;
+      gap: 8px;
+      padding: 24px;
+      text-align: center;
+      font-size: 13px;
+      color: color-mix(in srgb, var(--on-scrim) 68%, transparent);
+    }
+    & svg {
+      width: 40px;
+      height: 40px;
+      margin-bottom: 8px;
+      stroke-width: 1.4;
+    }
+    & strong {
+      color: var(--on-scrim);
+      font-size: 17px;
+    }
+  }
+  & .zf-movie-settings {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+    padding: 20px;
+    font-size: 13px;
+    & audio {
+      width: 100%;
+      height: 36px;
+    }
+    & [role='status'] {
+      padding-top: 16px;
+      border-top: var(--hairline) solid var(--line);
+    }
+  }
   & .zf-main:has(> .zf-board .zf-shot-layout) {
     padding-bottom: 24px;
   }
@@ -525,9 +654,6 @@
     gap: 22px;
     flex: 1;
     min-height: 370px;
-  }
-  & .zf-batch {
-    margin-right: auto;
   }
   & .zf-shot-list {
     max-height: 100%;
@@ -810,15 +936,6 @@
     color: var(--muted);
   }
 }
-@container film (width > 690px) {
-  .z-film .zf-top:has(> nav) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    & > .zf-row:last-child {
-      justify-content: flex-end;
-    }
-  }
-}
 @container tile (max-width: 186px) {
   .z-film .zf-history-button span {
     display: none;
@@ -864,12 +981,6 @@
     }
   }
 }
-@container film (max-width: 1080px) {
-  .z-film .zf-batch {
-    order: 1;
-    width: 100%;
-  }
-}
 @container film (max-width: 940px) {
   .z-film {
     & .zf-shot-layout {
@@ -881,6 +992,24 @@
     & .zf-shot-pick {
       padding-inline: 10px;
       gap: 10px;
+    }
+  }
+}
+@container film (max-width: 820px) {
+  .z-film {
+    & .zf-movie-layout {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+    }
+    & .zf-movie-screen {
+      height: clamp(220px, 55cqw, 55dvh);
+    }
+    & .zf-movie-layout .zf-bar {
+      margin-bottom: 0;
+    }
+    & .zf-movie-settings {
+      padding: 16px;
+      gap: 16px;
     }
   }
 }
@@ -912,28 +1041,27 @@
     & .zf-top {
       gap: 8px;
     }
-    & .zf-top nav button {
-      padding-inline: 10px;
-    }
   }
 }
 @container film (max-width:690px) {
   .z-film {
-    & :is(.zf-top, .zf-alert, .zf-main) {
+    & :is(.zf-top, .zf-alert, .zf-main, .zf-workflow, .zf-top:has(+ .zf-workflow)) {
       padding-inline: 14px;
     }
     & .zf-main {
       padding-block: 18px 40px;
     }
-    & .zf-top {
+    & .zf-top:has(.zf-title) {
+      & .zf-title {
+        flex: 1;
+      }
+      & > .zf-row:last-child {
+        gap: 0;
+        flex: none;
+      }
+    }
+    & .zf-top:not(:has(.zf-title)) {
       flex-wrap: wrap;
-    }
-    & .zf-top nav {
-      order: 3;
-      width: 100%;
-    }
-    & .zf-top nav button {
-      flex: 1;
     }
     & .zf-title strong {
       max-width: 35cqw;
@@ -956,6 +1084,20 @@
     & .zf-paper textarea {
       min-height: 35vh;
     }
+    & .zf-paper:has([data-slot='empty']) textarea {
+      min-height: 160px;
+    }
+    & .zf-paper [data-slot='empty'] {
+      padding-block: 10px;
+      gap: 12px;
+    }
+    & .zf-workflow ~ .zf-main {
+      padding-top: 16px;
+    }
+    & .zf-workflow ~ .zf-main .zf-bar {
+      margin-bottom: 14px;
+      gap: 10px;
+    }
     & .zf-card button.zf-frame {
       aspect-ratio: 16/9;
     }
@@ -968,17 +1110,34 @@
     }
   }
 }
+@container film (max-width: 540px) {
+  .z-film {
+    & .zf-workflow button {
+      height: 34px;
+      gap: 1cqw;
+      font-size: clamp(11px, 3.6cqw, 13px);
+    }
+    & .zf-page-actions button {
+      padding-inline: 9px;
+      font-size: 13px;
+      height: 32px;
+    }
+  }
+}
 @container film (max-width: 410px) {
   .z-film {
+    & .zf-top:has(.zf-title) .zf-tasks {
+      padding-inline: 8px;
+      & .zf-tasks-label {
+        display: none;
+      }
+    }
     & [data-slot='toggle-group-item'] svg {
       display: none;
     }
     & [data-variant='frames'] [data-slot='toggle-group-item'] {
       grid-template-columns: auto;
       gap: 5px;
-    }
-    & .zf-top nav [data-slot='button'] {
-      padding-inline: 5px;
     }
     & .zf-modal {
       padding-inline: 16px;
@@ -988,6 +1147,11 @@
 @keyframes zf-saved-fade {
   to {
     opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .z-film .zf-workflow::after {
+    transition: transform 320ms cubic-bezier(0.22, 0.88, 0.24, 1);
   }
 }
 @media (prefers-reduced-motion: reduce) {
