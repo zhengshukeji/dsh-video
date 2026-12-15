@@ -112,6 +112,10 @@ export function registerTools(ctx: ToolHost, studio: Studio, drafts: DraftReques
             turn = { request: drafts.running(session) }
             turns.set(session, turn)
           }
+          // 部分模型会用空字符串补齐可选编号，步骤校验和创作处理都应视为未传。
+          if (name === 'context' && typeof args.request === 'string' && !args.request.trim()) {
+            args = { ...args, request: undefined }
+          }
           const snapshot = studio.snapshot()
           checkStep(turn, name, args, snapshot)
           return JSON.stringify(await run(args, snapshot.current, exec, snapshot, turn))
