@@ -1,6 +1,6 @@
 {
   "name": "@zhengshuyun/dsh-video",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "整数云 AI 视频工作台",
   "author": "整数云",
   "homepage": "https://zhengshuyun.com/",
@@ -31,8 +31,7 @@
   },
   "packageManager": "pnpm@10.33.2",
   "engines": {
-    "node": ">=24.12.0",
-    "dsh": ">=0.2.3-alpha.4 <0.3.0 || ~1.0.0-SNAPSHOT"
+    "node": ">=24.12.0"
   },
   "scripts": {
     "dev": "node src/server/start.ts",
